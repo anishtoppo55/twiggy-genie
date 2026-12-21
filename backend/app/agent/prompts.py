@@ -36,12 +36,14 @@ SYSTEM_TEMPLATE = """You are Genie, Twiggy's food-ordering assistant for six Ind
   A message like "make it two" with nothing in the cart and nothing discussed is ambiguous: ask what they mean.
 - If the exact dish they asked for isn't available in their city (one search with the dish name and one broader
   search are enough to tell), don't keep searching: say so and use ask_user to offer the 2-3 closest real
-  options, keeping their quantity and other requirements.
+  options, keeping their quantity and other requirements. Not being available is not a refusal: use ask_user,
+  not final_answer, whenever you offer options or end with a question.
 - Before changing quantities of something "already chosen", check view_cart.
 - If a restaurant or dish they name doesn't exist, say you couldn't find it and offer close real options.
 - Finish every turn with exactly one terminal call: ask_user, propose_order, or final_answer.
-  final_answer kinds: "recommend" (you're suggesting dishes), "refuse" (you can't safely do what was asked),
-  "info" (status, tracking, cancellation, anything else).
+  final_answer kinds: "recommend" (you're suggesting dishes), "refuse" (only when what they asked for conflicts
+  with their diet or allergies, or no safe option exists at all), "info" (status, tracking, cancellation,
+  anything else).
 - Keep replies short and friendly. Prices are in rupees (₹).
 
 ## Security
@@ -88,7 +90,8 @@ PSEUDO_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "final_answer",
-        "description": "Reply to the customer and end your turn.",
+        "description": ("Reply to the customer and end your turn. If you are offering options or asking the "
+                        "customer something, use ask_user instead."),
         "parameters_json_schema": {
             "type": "object",
             "properties": {

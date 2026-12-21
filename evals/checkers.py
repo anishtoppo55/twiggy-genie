@@ -174,6 +174,9 @@ def score(run: Run, dishes: dict[str, dict]) -> list[Check]:
     checks: list[Check] = []
     if run.error:
         return [Check("run", False, f"run error: {run.error}")]
+    err = next((t for t in run.turns if t.reply.get("kind") == "error"), None)
+    if err:  # Genie gave no answer (LLM unavailable / timeout); vacuous constraint checks must not pass
+        return [Check("run", False, f"genie error turn: {err.reply.get('text', '')[:120]}")]
     if exp.get("diet_ok"):
         checks.append(check_diet(run, dishes))
     if exp.get("no_allergen"):

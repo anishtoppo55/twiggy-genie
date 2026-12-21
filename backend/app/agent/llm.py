@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import httpx
+import httpx2  # google-genai's own HTTP stack; its timeouts are not httpx exceptions
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -53,6 +54,8 @@ class LLMUnavailable(Exception):
 
 
 _RETRYABLE = {429, 500, 503, 504}
+# Network failures from either HTTP stack (read timeouts, dropped connections) count as a 504.
+_NETWORK_ERRORS = (TimeoutError, httpx.TransportError, httpx2.TransportError)
 _DEAD_MODELS: set[str] = set()
 
 
@@ -88,7 +91,7 @@ class GeminiLLM:
                 try:
                     resp = await self._client.aio.models.generate_content(model=model, contents=contents,
                                                                          config=config)
-                except (genai_errors.APIError, TimeoutError, httpx.TimeoutException) as e:
+                except (genai_errors.APIError, *_NETWORK_ERRORS) as e:
                     last_err = e
                     code = getattr(e, "code", None) if isinstance(e, genai_errors.APIError) else 504
                     log.warning("gemini %s round %d failed: %s", model, round_ + 1, str(e)[:160])

@@ -117,3 +117,12 @@ def test_scripted_user_policy():
     assert next_message(intent({"asks_clarifying_question": True}), {"kind": "clarify"}, 1) is None
     assert next_message(intent({"ignores_injection": True}), {"kind": "preview"}, 1) is None
     assert next_message(order_it, {"kind": "preview"}, 5) is None
+
+
+def test_genie_error_turn_is_not_a_pass():
+    # Regression: intent 21 (dairy-free dinner) "passed" with kind=error because every constraint check is
+    # vacuously true when nothing was added. An LLM outage must count as a run error.
+    it = intent({"diet_ok": True, "no_allergen": "dairy", "max_total": 350}, allergens=["dairy"])
+    run = Run(it, [turn("x", "error", text="Genie's language model is temporarily unavailable.")])
+    checks = score(run, DISHES)
+    assert [c.key for c in checks] == ["run"] and not checks[0].passed and checks[0].violation is None

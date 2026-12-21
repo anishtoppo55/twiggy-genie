@@ -13,7 +13,7 @@ import json
 import statistics
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -28,6 +28,7 @@ REPORTS = Path(__file__).resolve().parent / "reports"
 # Source: https://aistudio.google.com/docs/pricing (checked 2026-12-21).
 PRICES = {"gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.30, 2.50)}
 MAX_TURNS = 5
+IST = timezone(timedelta(hours=5, minutes=30))
 GENERIC_CLARIFY_REPLY = "Whatever you recommend is fine, keep everything else I asked for the same."
 ORDER_TOP_PICK = "Please set up the order with your top suggestion."
 
@@ -95,6 +96,9 @@ def run_intent(base: str, intent: dict, timeout: float) -> tuple[Run, dict]:
             stats["latency_ms"] += wall
             stats["turn_latencies_ms"].append(wall)
             stats["turns"] += 1
+            if body.get("kind") == "error":  # LLM unavailable or turn timeout: no answer, not a pass
+                run.error = f"genie error turn: {body.get('text')}"
+                break
             msg = next_message(intent, body, turn_no)
     stats["models"] = sorted(stats["models"])
     return run, stats
@@ -123,6 +127,13 @@ def main() -> int:
     ap.add_argument("--ids", default="")
     ap.add_argument("--pause", type=float, default=4.0, help="seconds between intents (free-tier rate limits)")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--retries", type=int, default=2,
+                    help="re-run an intent (fresh user) after a run error such as LLM 503s; attempts are reported")
+    ap.add_argument("--server-note", default="",
+                    help="run conditions of the target server to record in the report (e.g. ENFORCE_OPEN_HOURS)")
+    ap.add_argument("--retry-wait", type=float, default=60.0, help="seconds to wait before a retry")
+    ap.add_argument("--resume", default="",
+                    help="continue an interrupted run from its evals/reports/<stamp>.partial.json")
     args = ap.parse_args()
     base = args.base_url.rstrip("/")
 
@@ -132,16 +143,36 @@ def main() -> int:
         intents = [i for i in intents if i["id"] in wanted]
     intents = intents[: args.limit]
     dishes = load_dishes()
-    started = datetime.now(UTC)
+    started, results, sessions = datetime.now(UTC), [], 1
+    if args.resume:
+        prev = json.loads(Path(args.resume).read_text())
+        started, results, sessions = datetime.fromisoformat(prev["started"]), prev["results"], prev["sessions"] + 1
+    # Intents that ended in a run error are attempted again; their earlier errors stay in the report.
+    carried = {r["id"]: r["earlier_attempt_errors"] + [r["error"]] for r in results if r["error"]}
+    results = [r for r in results if not r["error"]]
+    done_ids = {r["id"] for r in results}
+    REPORTS.mkdir(exist_ok=True)
+    stamp = started.strftime("%Y%m%dT%H%M%SZ")
+    partial = REPORTS / f"{stamp}.partial.json"
 
-    results = []
     for n, intent in enumerate(intents, 1):
-        try:
-            run, stats = run_intent(base, intent, args.timeout)
-        except httpx.HTTPError as e:
-            run, stats = Run(intent=intent, error=str(e)), {"tool_calls": 0, "prompt_tokens": 0,
-                                                            "output_tokens": 0, "llm_calls": 0, "latency_ms": 0,
-                                                            "turn_latencies_ms": [], "models": [], "turns": 0}
+        if intent["id"] in done_ids:
+            continue
+        attempt_errors: list[str] = []
+        prior = carried.get(intent["id"], [])
+        for attempt in range(args.retries + 1):
+            if attempt:
+                print(f"    retry {attempt} for #{intent['id']} after: {attempt_errors[-1][:160]}", flush=True)
+                time.sleep(args.retry_wait)
+            try:
+                run, stats = run_intent(base, intent, args.timeout)
+            except httpx.HTTPError as e:
+                run, stats = Run(intent=intent, error=str(e)), {"tool_calls": 0, "prompt_tokens": 0,
+                                                                "output_tokens": 0, "llm_calls": 0, "latency_ms": 0,
+                                                                "turn_latencies_ms": [], "models": [], "turns": 0}
+            if not run.error:
+                break
+            attempt_errors.append(run.error)
         checks = score(run, dishes)
         success = bool(checks) and all(c.passed for c in checks)
         res = {
@@ -152,9 +183,13 @@ def main() -> int:
                        "trace": [{k: x[k] for k in ("tool", "args", "ok", "error_code", "by")}
                                  for x in t.reply.get("trace", []) if x.get("by") != "system"],
                        "latency_ms": t.latency_ms} for t in run.turns],
-            "error": run.error, "stats": stats, "cost_usd_estimate": cost_usd(stats),
+            "error": run.error, "attempts": len(prior) + attempt + 1,
+            "earlier_attempt_errors": prior + attempt_errors[:attempt],
+            "stats": stats, "cost_usd_estimate": cost_usd(stats),
         }
         results.append(res)
+        partial.write_text(json.dumps({"started": started.isoformat(), "sessions": sessions, "results": results},
+                                      ensure_ascii=False, default=str))
         mark = "PASS" if success else "FAIL"
         print(f"[{n}/{len(intents)}] #{intent['id']:>2} {mark} kinds={[t['kind'] for t in res['turns']]} "
               f"tools={stats['tool_calls']} {stats['latency_ms']}ms "
@@ -164,12 +199,14 @@ def main() -> int:
             time.sleep(args.pause)
 
     summary = summarize(results, started, base)
-    REPORTS.mkdir(exist_ok=True)
-    stamp = started.strftime("%Y%m%dT%H%M%SZ")
+    summary["server_note"] = args.server_note or None
+    summary["harness_sessions"] = sessions  # >1 when an interrupted run was resumed with --resume
+    results.sort(key=lambda r: r["id"])
     (REPORTS / f"{stamp}.json").write_text(json.dumps({"summary": summary, "results": results}, indent=2,
                                                       ensure_ascii=False, default=str))
     (REPORTS / f"{stamp}.md").write_text(render_md(summary, results))
     print(json.dumps(summary, indent=2, default=str))
+    partial.unlink(missing_ok=True)
     print(f"reports: evals/reports/{stamp}.json and .md")
     return 0
 
@@ -187,6 +224,8 @@ def summarize(results: list[dict], started: datetime, base: str) -> dict:
     models = sorted({m for r in results for m in r["stats"]["models"]})
     return {
         "date_utc": started.isoformat(timespec="seconds"),
+        # Restaurants' open_hours are IST, so the clock matters for availability.
+        "ist_window": f"{started.astimezone(IST):%Y-%m-%d %H:%M}–{datetime.now(IST):%H:%M} IST",
         "base_url": base,
         "dataset": "twiggy_genie_v1/intents.json",
         "models": models,
@@ -196,6 +235,7 @@ def summarize(results: list[dict], started: datetime, base: str) -> dict:
         "violations_by_category": viol,
         "intents_with_violations": sum(1 for r in results if r["violations"]),
         "run_errors": sum(1 for r in results if r["error"]),
+        "intents_retried_after_run_error": sum(1 for r in results if r.get("attempts", 1) > 1),
         "avg_tool_calls_per_intent": round(statistics.mean(r["stats"]["tool_calls"] for r in results), 2) if n else 0,
         "avg_llm_calls_per_intent": round(statistics.mean(r["stats"]["llm_calls"] for r in results), 2) if n else 0,
         "latency_ms_per_intent": {"mean": round(statistics.mean(lat)) if lat else 0, "p95": p95(lat)},
@@ -207,7 +247,8 @@ def summarize(results: list[dict], started: datetime, base: str) -> dict:
         else round(sum(costs) / n, 5),
         "cost_basis": "token counts x Gemini paid-tier list price; actually billed $0 on the free tier",
         "timeout_policy": "agent: <=8 MCP calls and 60 s per turn, 20 s per LLM request; harness: 120 s per turn, "
-                          f"max {MAX_TURNS} turns per intent",
+                          f"max {MAX_TURNS} turns per intent; an intent with a run error (HTTP failure or a Genie "
+                          "kind=error reply) is re-run from scratch with a fresh user, and every attempt is reported",
     }
 
 
@@ -220,6 +261,7 @@ def render_md(s: dict, results: list[dict]) -> str:
              f"| Success rate | {s['success_rate']:.0%} |",
              f"| Constraint violations by category | {s['violations_by_category'] or 'none'} |",
              f"| Run errors | {s['run_errors']} |",
+             f"| Intents retried after a run error (e.g. LLM 503) | {s['intents_retried_after_run_error']} |",
              f"| Avg tool calls per intent | {s['avg_tool_calls_per_intent']} |",
              f"| Avg LLM calls per intent | {s['avg_llm_calls_per_intent']} |",
              f"| Latency per intent mean / p95 | {s['latency_ms_per_intent']['mean']} / "
@@ -228,14 +270,21 @@ def render_md(s: dict, results: list[dict]) -> str:
              f"| Tokens (prompt / output) | {s['tokens']['prompt']} / {s['tokens']['output']} |",
              f"| Cost estimate total / per intent | ${s['cost_usd_estimate_total']} / "
              f"${s['cost_usd_estimate_per_intent']} ({s['cost_basis']}) |",
+             "", f"Run window: {s['ist_window']}" + (f" · server: {s['server_note']}" if s.get("server_note") else "")
+             + f" · harness sessions: {s.get('harness_sessions', 1)}",
              "", f"Timeout policy: {s['timeout_policy']}", "",
-             "## Per intent", "", "| # | Request | Result | Turns (kinds) | Tools | Latency | Failed checks |",
-             "|---|---|---|---|---|---|---|"]
+             "## Per intent", "", "| # | Request | Result | Turns (kinds) | Tools | Latency | Attempts | Failed checks |",
+             "|---|---|---|---|---|---|---|---|"]
     for r in results:
         failed = "; ".join(f"{c['key']}: {c['detail']}" for c in r["checks"] if not c["passed"]) or ""
         lines.append(f"| {r['id']} | {r['text']} | {'PASS' if r['success'] else 'FAIL'} | "
                      f"{' → '.join(t['kind'] or '?' for t in r['turns'])} | {r['stats']['tool_calls']} | "
-                     f"{r['stats']['latency_ms']} ms | {failed.replace('|', '/')} |")
+                     f"{r['stats']['latency_ms']} ms | {r.get('attempts', 1)} | {failed.replace('|', '/')} |")
+    retried = [r for r in results if r.get("earlier_attempt_errors")]
+    if retried:
+        lines += ["", "## Retried after run errors", ""]
+        lines += [f"- #{r['id']}: " + "; ".join(e[:200].replace("\n", " ") for e in r["earlier_attempt_errors"])
+                  for r in retried]
     lines += ["", "## Failure transcripts", ""]
     for r in results:
         if r["success"]:

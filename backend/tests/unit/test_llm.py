@@ -67,3 +67,21 @@ async def test_non_retryable_raises():
     g, _ = make({"a": [_err(400)]}, ["a", "b"])
     with pytest.raises(LLMUnavailable):
         await g.generate(system="s", contents=[], tools=[], force_tool=False)
+
+
+async def test_sdk_read_timeout_moves_to_next_model():
+    # Regression: eval #22 got HTTP 500 from /api/genie/chat because google-genai raised httpx2.ReadTimeout,
+    # which the adapter didn't catch.
+    import httpx2
+
+    g, fake = make({"a": [httpx2.ReadTimeout("slow")], "b": [_ok()]}, ["a", "b"])
+    r = await g.generate(system="s", contents=[], tools=[], force_tool=False)
+    assert r.usage.model == "b" and r.usage.retries == 1 and fake.calls == ["a", "b"]
+
+
+async def test_sdk_timeouts_everywhere_become_llm_unavailable():
+    import httpx2
+
+    g, _ = make({m: [httpx2.ReadTimeout("slow")] * 3 for m in ("a", "b")}, ["a", "b"])
+    with pytest.raises(LLMUnavailable):
+        await g.generate(system="s", contents=[], tools=[], force_tool=False)

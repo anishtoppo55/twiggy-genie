@@ -120,6 +120,8 @@ Plan: [implementation.md](implementation.md)
 
 ## Blockers needing the user
 
+- **Task 12 (Gemini free-tier quota, 2026-12-21 ~23:55 IST):** every model in the fallback list (gemini-3.5-flash-lite, 3.1-flash-lite, 3.5-flash, 3.6-flash) now returns 429 `GenerateRequestsPerDayPerProjectPerModel-FreeTier` (limit 20/day on the flash models), retry in ~12 h 54 min. A full 40-intent run needs about 130 LLM calls. The clean report has to wait for the quota reset (about 13:30 IST) or a key with more quota.
+
 - **Task 9 (waiting on you, small):** run the Gemini CLI or MCP Inspector demo on your laptop using `docs/mcp-clients.md` (this sandbox has no Node), and tell me the client version and result so I can record it.
 
 ## Open questions to raise at the end of Phase A
