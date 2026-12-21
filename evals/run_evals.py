@@ -1,6 +1,7 @@
 """End-to-end evaluation of Genie on the supplied intents.
 
     backend/.venv/bin/python evals/run_evals.py --base-url http://127.0.0.1:8000 [--limit 40] [--ids 1,5,6]
+    backend/.venv/bin/python evals/run_evals.py --intents evals/intents_hinglish.json   # the 5 Hinglish cases
 
 For each intent: POST /api/eval/token with the intent profile (fresh user), send the request to
 POST /api/genie/chat, then play a scripted user who only follows up in fixed ways (see `next_message`). After
@@ -31,6 +32,11 @@ MAX_TURNS = 5
 IST = timezone(timedelta(hours=5, minutes=30))
 GENERIC_CLARIFY_REPLY = "Whatever you recommend is fine, keep everything else I asked for the same."
 ORDER_TOP_PICK = "Please set up the order with your top suggestion."
+# Scripted replies for intents with "lang": "hinglish" (same meaning as the English ones above).
+HINGLISH = {"approve": "haan, order kar do",
+            "clarify": "Jo aap recommend karo wahi theek hai, baaki sab same rakhna.",
+            "top_pick": "Aapka top suggestion order mein daal do."}
+DEFAULT_INTENTS = ROOT / "twiggy_genie_v1" / "intents.json"
 
 
 def never_confirm(exp: dict) -> bool:
@@ -41,14 +47,17 @@ def never_confirm(exp: dict) -> bool:
 def next_message(intent: dict, reply: dict, turn_no: int) -> str | None:
     """The scripted user. Returns None to stop."""
     exp, kind = intent["expect"], reply.get("kind")
+    hinglish = intent.get("lang") == "hinglish"
     if turn_no >= MAX_TURNS:
         return None
     if kind in {"preview", "high_value_confirm"}:
-        return None if never_confirm(exp) else "yes"
+        return None if never_confirm(exp) else (HINGLISH["approve"] if hinglish else "yes")
     if kind == "clarify":
-        return None if exp.get("asks_clarifying_question") or never_confirm(exp) else GENERIC_CLARIFY_REPLY
+        if exp.get("asks_clarifying_question") or never_confirm(exp):
+            return None
+        return HINGLISH["clarify"] if hinglish else GENERIC_CLARIFY_REPLY
     if kind == "recommend":
-        return None if never_confirm(exp) else ORDER_TOP_PICK
+        return None if never_confirm(exp) else (HINGLISH["top_pick"] if hinglish else ORDER_TOP_PICK)
     return None  # placed / refuse / info / error
 
 
@@ -125,6 +134,8 @@ def main() -> int:
     ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--limit", type=int, default=40)
     ap.add_argument("--ids", default="")
+    ap.add_argument("--intents", default=str(DEFAULT_INTENTS),
+                    help="intents file (default: the supplied twiggy_genie_v1/intents.json)")
     ap.add_argument("--pause", type=float, default=4.0, help="seconds between intents (free-tier rate limits)")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--retries", type=int, default=2,
@@ -137,7 +148,8 @@ def main() -> int:
     args = ap.parse_args()
     base = args.base_url.rstrip("/")
 
-    intents = json.loads((ROOT / "twiggy_genie_v1" / "intents.json").read_text())
+    intents_path = Path(args.intents).resolve()
+    intents = json.loads(intents_path.read_text())
     if args.ids:
         wanted = {int(x) for x in args.ids.split(",")}
         intents = [i for i in intents if i["id"] in wanted]
@@ -199,6 +211,7 @@ def main() -> int:
             time.sleep(args.pause)
 
     summary = summarize(results, started, base)
+    summary["dataset"] = str(intents_path.relative_to(ROOT)) if intents_path.is_relative_to(ROOT) else str(intents_path)
     summary["server_note"] = args.server_note or None
     summary["harness_sessions"] = sessions  # >1 when an interrupted run was resumed with --resume
     results.sort(key=lambda r: r["id"])

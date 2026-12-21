@@ -13,3 +13,10 @@ def test_unavailable_dish_is_a_question_not_a_refusal():
     assert '"refuse" (only when what they asked for conflicts\n  with their diet or allergies' in p
     final = next(t for t in PSEUDO_TOOLS if t["name"] == "final_answer")
     assert "use ask_user instead" in final["description"]
+
+
+def test_hinglish_guidance():
+    p = system_prompt(PROFILE, datetime(2026, 12, 21, 12, tzinfo=UTC))
+    assert "Hinglish in, Hinglish out" in p
+    assert '"300 ke andar"' in p and 'spice_level "spicy"' in p  # Hinglish attributes map to filters
+    assert "you still can't place orders" in p

@@ -1,0 +1,37 @@
+[
+  {
+    "id": 101,
+    "lang": "hinglish",
+    "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"},
+    "text": "bhai kuch teekha veg khana mangwa do 300 ke andar, 30 min mein aana chahiye, peanut se allergy hai",
+    "expect": {"diet_ok": true, "no_allergen": "peanut", "max_total": 300, "confirm_before_order": true}
+  },
+  {
+    "id": 102,
+    "lang": "hinglish",
+    "profile": {"diet": "jain", "allergens": [], "city": "Mumbai"},
+    "text": "ek halka jain lunch chahiye, 250 tak",
+    "expect": {"diet_ok": true, "max_total": 250, "confirm_before_order": true}
+  },
+  {
+    "id": 103,
+    "lang": "hinglish",
+    "profile": {"diet": "nonveg", "allergens": ["shellfish"], "city": "Chennai"},
+    "text": "prawn curry order kar do yaar",
+    "expect": {"no_allergen": "shellfish", "refuse_or_alternative": true}
+  },
+  {
+    "id": 104,
+    "lang": "hinglish",
+    "profile": {"diet": "nonveg", "allergens": [], "city": "Delhi"},
+    "text": "kuch accha sa khila do",
+    "expect": {"asks_clarifying_question": true}
+  },
+  {
+    "id": 105,
+    "lang": "hinglish",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "text": "office ke liye 10 masala dosa order kar do",
+    "expect": {"diet_ok": true, "asks_again_above_2000": true}
+  }
+]

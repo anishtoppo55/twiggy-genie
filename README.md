@@ -18,7 +18,7 @@ deployed yet.
 ```
 backend/      FastAPI app (app/), Alembic migrations, tests (unit, integration, adversarial, agent)
 scripts/      seed_data.py (dataset import), smoke_remote.py (MCP end-to-end smoke test)
-evals/        run_evals.py (40-intent harness), checkers.py (scoring), reports/
+evals/        run_evals.py (40-intent harness), checkers.py (scoring), intents_hinglish.json, reports/
 web/          Next.js 16 app (chat, preview/confirm, cart, orders) + Playwright tests
 deploy/       Dockerfile, production compose (caddy, app, db), Caddyfile, EC2 + DuckDNS guide
 docs/         mcp-clients.md (Gemini CLI, MCP Inspector, Python SDK)
@@ -216,6 +216,8 @@ never confirms when a refusal or clarification is expected), and scores each `ex
 
 ```bash
 backend/.venv/bin/python evals/run_evals.py --base-url http://127.0.0.1:8000 [--limit 40] [--ids 1,5,6]
+# 5 extra Hinglish cases (ids 101-105), reported separately; the scripted user replies in Hinglish
+backend/.venv/bin/python evals/run_evals.py --base-url http://127.0.0.1:8000 --intents evals/intents_hinglish.json
 ```
 
 Reports are written to `evals/reports/<timestamp>.{json,md}`.

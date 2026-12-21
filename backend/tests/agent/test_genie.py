@@ -45,15 +45,36 @@ def test_affirmative(text):
     assert is_affirmative(text)
 
 
+@pytest.mark.parametrize("text", ["haan, order kar do", "Haanji!", "haan bhai kar do", "theek hai, mangwa do",
+                                  "ok kardo", "pakka", "abhi order kar do", "ji haan, confirm kar do",
+                                  "chalo place kar do", "हाँ", "ठीक है, ऑर्डर कर दो"])
+def test_affirmative_hinglish(text):
+    assert is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["haan par do kar do", "haan lekin paneer hata do", "theek hai, spicy kam karna",
+                                  "order mat karo", "nahi, ruko", "bas kar do", "haan? kitna hua total",
+                                  "kya ye teekha hai", "cancel kar do", "haan mat karo", "accha"])
+def test_not_affirmative_hinglish(text):
+    assert not is_affirmative(text)
+
+
 @pytest.mark.parametrize("text", ["yes but make it two", "yes swap the paneer", "maybe", "what's the total?",
                                   "no", "not now", "is it spicy? yes or no", "", "yesterday", "okay so what else"])
 def test_not_affirmative(text):
     assert not is_affirmative(text)
 
 
-@pytest.mark.parametrize("text", ["no", "No thanks", "cancel", "nahi", "don't place it", "wait"])
+@pytest.mark.parametrize("text", ["no", "No thanks", "cancel", "nahi", "don't place it", "wait",
+                                  "nahi yaar", "abhi nahi", "order mat karo", "rehne do", "ruko", "cancel kar do",
+                                  "nahi chahiye", "नहीं"])
 def test_negative(text):
     assert is_negative(text)
+
+
+@pytest.mark.parametrize("text", ["haan", "nahi, order kar do", "haan mat karo", "nahi paneer wala chahiye"])
+def test_not_negative(text):
+    assert not is_negative(text)
 
 
 # --- loop ------------------------------------------------------------------------------------------

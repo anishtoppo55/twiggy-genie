@@ -26,7 +26,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 17: Preference memory
 
 ### Phase C: Bonus
-- [ ] Task 18: Hinglish
+- [x] Task 18: Hinglish (live run of the 5 Hinglish cases deferred to the Task 12 eval step)
 - [ ] Task 19: Voice
 - [ ] Task 20: Time- and weather-aware suggestions
 - [ ] Task 21: Group carts
@@ -129,6 +129,13 @@ Plan: [implementation.md](implementation.md)
 - Tests: `tests/integration/test_preferences.py` (5): no history → `preferences=null`; derived values from real orders; boost reorders results while the eligible set across every Bengaluru cuisine (queried per cuisine so no result hits the 20-restaurant limit) stays identical and veg/peanut rules hold; nonveg history can't bring nonveg, over-price or over-spice dishes into a `diet=veg, max_price=250, max_spice=2` search (same eligible set as a fresh user); cancelled orders are ignored. Full suite: `cd backend && .venv/bin/pytest -q` → 324 passed, 1 skipped. No web code changed, so web lint/build/Playwright weren't rerun (last run at Task 16: lint clean, build OK, 5 passed).
 - No live Gemini needed for this task.
 
+### Task 18
+- Prompt (`app/agent/prompts.py`): a "Language" section. Genie replies in the customer's language and script (Hinglish in, Hinglish out), gets a short glossary ("teekha" = spicy, "300 ke andar"/"300 tak" = under ₹300, "jaldi" = fast, "do log" = for two, "mangwa do"/"order kar do" = order it, "nahi chahiye"/"bina" = without), and is told to keep tool arguments in English (Hinglish attributes go to filters, not `query`). All existing rules apply unchanged; a Hinglish "haan" is handled by the app, not the model.
+- Approval parser (`app/agent/approval.py`): more Hinglish assent ("haan, order kar do", "haanji", "theek hai, mangwa do", "ok kardo", "pakka", "place/confirm/book kar do", plus हाँ / ठीक है / ऑर्डर कर दो) and refusal ("abhi nahi", "order mat karo", "nahi chahiye", "rehne do", "ruko", "cancel kar do", नहीं). Leading fillers are allowed ("abhi order kar do", "bhai haan"). The whole message must still be assent: "haan par do kar do", "haan lekin paneer hata do", "bas kar do" (= stop), "cancel kar do" and "haan mat karo" are not approvals. "bas" is deliberately not a filler.
+- Eval cases: `evals/intents_hinglish.json`, ids 101–105 with `"lang": "hinglish"` (outside `twiggy_genie_v1/`, which is unchanged): spicy veg under ₹300 with peanut allergy (Bengaluru), light jain lunch up to ₹250 (Mumbai), prawn curry with shellfish allergy (Chennai, refuse/alternative), vague "kuch accha sa khila do" (Delhi, clarify), 10 masala dosas for the office (Bengaluru, second approval above ₹2,000). `run_evals.py` gains `--intents` (default the supplied file; the report's `dataset` field names the file used); for Hinglish cases the scripted user approves with "haan, order kar do" and answers clarify/recommend in Hinglish. `checkers.APPROVALS` accepts "haan" and "haan, order kar do".
+- Tests: `tests/agent/test_hinglish_evals.py` (7) runs each of the 5 cases through the real harness (`run_intent`) and scorer against a live server with a scripted LLM: every expectation passes (101/102 preview → placed on "haan, order kar do", total within cap; 103 refuse, no order; 104 clarify; 105 preview → high_value_confirm → placed at ₹3,430), plus case-file well-formedness and the Hinglish scripted user. Parser cases added to `tests/agent/test_genie.py`; prompt check in `tests/unit/test_prompts.py`. Full suite: `cd backend && .venv/bin/pytest -q` → 366 passed, 1 skipped. No web code changed.
+- Deferred to the Task 12 eval step (Gemini quota exhausted): the live run of the 5 Hinglish cases, with Postgres and the dev API up: `backend/.venv/bin/python evals/run_evals.py --base-url http://127.0.0.1:8000 --intents evals/intents_hinglish.json --pause 10 --server-note "ENFORCE_OPEN_HOURS=<value>"`. Report its success rate separately from the 40 supplied intents.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -155,6 +162,8 @@ Plan: [implementation.md](implementation.md)
 - **Pushed tracking (Task 16):** in-process pub/sub fed by SQLAlchemy `after_commit`, so every path that changes an order (ticker, track, cancel via REST or MCP) notifies subscribers only once the change is visible. This relies on the single uvicorn worker used on EC2; several workers would need Postgres `LISTEN/NOTIFY`. Event names: `snapshot` then `status`; the stream closes at a terminal status.
 
 - **Preference memory (Task 17):** derived on each search from past non-cancelled orders (no stored profile, so it can't go stale or be edited by a tool). It ranks after open status and query match but before ETA, so it changes the order users see; it never filters. Eval users start with no orders, so eval rankings are unaffected.
+
+- **Hinglish (Task 18):** the model handles understanding and replying; approval stays a deterministic whole-message parser, so adding Hinglish words can't make a conditional reply ("haan par…") place an order. The 5 Hinglish cases live in `evals/intents_hinglish.json` and are reported separately from the supplied 40.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
 
