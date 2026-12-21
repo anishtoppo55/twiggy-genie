@@ -106,6 +106,7 @@ def create_app() -> FastAPI:
     from app.api import cart as cart_api
     from app.api import catalog as catalog_api
     from app.api import genie as genie_api
+    from app.api import groups as groups_api
     from app.api import orders as orders_api
 
     app.include_router(auth_api.router)
@@ -113,6 +114,7 @@ def create_app() -> FastAPI:
     app.include_router(cart_api.router)
     app.include_router(orders_api.router)
     app.include_router(genie_api.router)
+    app.include_router(groups_api.router)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict:

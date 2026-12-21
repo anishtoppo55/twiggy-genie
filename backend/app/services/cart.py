@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import Cart, CartItem, Dish, Restaurant, User
+from app.models import Cart, CartGroup, CartItem, Dish, Restaurant, User
 from app.policy import (
     MAX_QUANTITY,
     ErrorCode,
@@ -49,22 +49,63 @@ def _new_id() -> str:
     return str(uuid.uuid4())
 
 
-def check_dish_for_user(db: Session, user: User, dish: Dish, now: datetime,
-                        allergens: list[str] | None = None) -> None:
-    """Raise PolicyError if this user may not order this dish right now."""
+@dataclass
+class Diner:
+    """Someone whose diet and allergens a cart must respect. `label` is None for a solo cart ("your")."""
+
+    user: User
+    allergens: list[str]
+    label: str | None = None
+
+
+def open_group(db: Session, owner_id: str, *, lock: bool = False) -> CartGroup | None:
+    """The owner's open group order, if any (the owner's cart is then the group cart)."""
+    stmt = select(CartGroup).where(CartGroup.owner_id == owner_id, CartGroup.status == "open")
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.scalar(stmt.execution_options(populate_existing=True))
+
+
+def member_label(user: User, fallback: str) -> str:
+    return (user.profile.name or "").strip() or fallback
+
+
+def cart_diners(db: Session, owner: User) -> list[Diner]:
+    """Everyone eating from `owner`'s cart: just the owner, or the owner plus every member of their open group."""
+    group = open_group(db, owner.id)
+    if group is None:
+        return [Diner(owner, user_allergens(db, owner.id))]
+    diners = [Diner(owner, user_allergens(db, owner.id), member_label(owner, "the group owner"))]
+    for i, m in enumerate(group.members, start=1):
+        diners.append(Diner(m.user, user_allergens(db, m.user_id), member_label(m.user, f"group member {i}")))
+    return diners
+
+
+def check_dish_restrictions(user: User, dish: Dish, allergens: list[str], who: str | None = None) -> None:
+    """Raise PolicyError if the dish breaks this person's diet or allergens. `who` names them in group carts."""
+    whose = f"{who}'s" if who else "your"
+    extra = {"group_member": who} if who else {}
     if not dish_allowed(user.profile.diet, dish):
         raise PolicyError(
             ErrorCode.DIET_CONFLICT,
             f"{dish.name} ({dish.id}) is {dish.veg_type}"
-            f"{'' if dish.jain_friendly else ', not Jain-friendly'}; your diet is {user.profile.diet}.",
+            f"{'' if dish.jain_friendly else ', not Jain-friendly'}; {whose} diet is {user.profile.diet}.",
             {"dish_id": dish.id, "veg_type": dish.veg_type, "jain_friendly": dish.jain_friendly,
-             "diet": user.profile.diet},
+             "diet": user.profile.diet, **extra},
         )
-    conflicts = allergen_conflicts(allergens if allergens is not None else user_allergens(db, user.id), dish.allergens)
+    conflicts = allergen_conflicts(allergens, dish.allergens)
     if conflicts:
         raise PolicyError(ErrorCode.ALLERGEN_CONFLICT,
-                          f"{dish.name} ({dish.id}) contains {', '.join(conflicts)}, which is in your allergy list.",
-                          {"dish_id": dish.id, "conflicting_allergens": conflicts})
+                          f"{dish.name} ({dish.id}) contains {', '.join(conflicts)}, which is in {whose} allergy list.",
+                          {"dish_id": dish.id, "conflicting_allergens": conflicts, **extra})
+
+
+def check_dish_for_user(db: Session, user: User, dish: Dish, now: datetime,
+                        diners: list[Diner] | None = None) -> None:
+    """Raise PolicyError if this dish may not go into `user`'s cart right now. In a group cart every member's
+    diet and allergens are checked."""
+    for d in diners if diners is not None else cart_diners(db, user):
+        check_dish_restrictions(d.user, dish, d.allergens, d.label)
     if not dish.available:
         raise PolicyError(ErrorCode.DISH_UNAVAILABLE, f"{dish.name} ({dish.id}) is currently unavailable.",
                           {"dish_id": dish.id})
@@ -231,10 +272,10 @@ def compute_eta(user: User, restaurant: Restaurant, dishes: list[Dish]) -> int:
 def cart_problems(db: Session, user: User, cart: Cart, now: datetime) -> list[dict[str, Any]]:
     """Hard-rule problems with the current cart contents (e.g. after a profile change or closure)."""
     problems: list[dict[str, Any]] = []
-    allergens = user_allergens(db, user.id)
+    diners = cart_diners(db, user)
     for item in cart.items:
         try:
-            check_dish_for_user(db, user, item.dish, now, allergens)
+            check_dish_for_user(db, user, item.dish, now, diners)
         except PolicyError as e:
             problems.append({"code": e.code.value, "message": e.message, "dish_id": item.dish_id, **e.details})
     total = _total(_lines(cart))
@@ -270,6 +311,7 @@ def view_cart(db: Session, user: User, cart: Cart | None = None, now: datetime |
     if default_budget is not None and total > default_budget:
         warnings.append({"code": "EXCEEDS_DEFAULT_BUDGET", "dish_id": None,
                          "message": f"Total ₹{total} is above your usual budget of ₹{default_budget}."})
+    group = open_group(db, user.id)
     return {
         "cart_id": cart.id,
         "version": cart.version,
@@ -286,4 +328,6 @@ def view_cart(db: Session, user: User, cart: Cart | None = None, now: datetime |
         "requires_high_value_approval": requires_high_value(total, get_settings().high_value_threshold_inr),
         "valid": not problems,
         "warnings": warnings,
+        # Set while this cart is a group order: every member's diet and allergens apply to every item.
+        "group": {"invite_code": group.invite_code, "member_count": 1 + len(group.members)} if group else None,
     }

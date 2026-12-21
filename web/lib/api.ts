@@ -36,7 +36,26 @@ export type Cart = {
   eta_minutes: number | null;
   max_total_inr: number | null;
   warnings: { code: string; message: string }[];
+  group?: { invite_code: string; member_count: number } | null;
 };
+
+export type GroupMember = { name: string; role: "owner" | "member"; diet: Diet; allergens: string[]; is_you: boolean };
+
+export type Group = {
+  invite_code: string;
+  status: "open" | "ordered" | "disbanded";
+  role: "owner" | "member";
+  members: GroupMember[];
+  max_members: number;
+  restrictions: { veg_types_allowed: string[]; jain_only: boolean; allergens_excluded: string[] };
+  cart: Cart | null;
+  order: { order_id: string | null; status: string; total_inr: number; placed_at: string } | null;
+  can_checkout: boolean;
+};
+
+export type MenuItem = { dish_id: string; name: string; price_inr: number; veg_type: string; allergens: string[] };
+export type GroupMenu = { restaurant: { restaurant_id: string; name: string } | null; items: MenuItem[];
+  message?: string };
 
 export type Preview = {
   preview_id: string;

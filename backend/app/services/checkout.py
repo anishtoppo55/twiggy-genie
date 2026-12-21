@@ -27,8 +27,8 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def snapshot_hash(user_id: str, cart: Cart) -> str:
-    snap = {
+def snapshot_hash(db: Session, user_id: str, cart: Cart) -> str:
+    snap: dict[str, Any] = {
         "user_id": user_id,
         "cart_id": cart.id,
         "version": cart.version,
@@ -36,6 +36,9 @@ def snapshot_hash(user_id: str, cart: Cart) -> str:
         "max_total_inr": cart.max_total_inr,
         "items": sorted([i.dish_id, i.quantity, i.dish.price_inr] for i in cart.items),
     }
+    group = cart_svc.open_group(db, user_id)
+    if group is not None:  # a group order is bound to who was in the group at preview time
+        snap["group_members"] = sorted(m.user_id for m in group.members)
     return hashlib.sha256(json.dumps(snap, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -64,7 +67,7 @@ def preview_order(db: Session, user: User, max_total_inr: int | None = None,
     expires_at = now + timedelta(seconds=settings.confirmation_ttl_seconds)
     db.add(OrderConfirmation(
         token_hash=_hash_token(token), user_id=user.id, cart_id=cart.id, cart_version=cart.version,
-        snapshot_hash=snapshot_hash(user.id, cart), total_inr=total, requires_high_value=high_value,
+        snapshot_hash=snapshot_hash(db, user.id, cart), total_inr=total, requires_high_value=high_value,
         created_at=now, expires_at=expires_at,
     ))
     db.flush()
@@ -128,7 +131,7 @@ def place_order(db: Session, user: User, confirmation_id: str, approve_high_valu
 
     cart = cart_svc.get_cart(db, user, lock=True)
     if cart.id != conf.cart_id or cart.version != conf.cart_version or not cart.items \
-            or snapshot_hash(user.id, cart) != conf.snapshot_hash:
+            or snapshot_hash(db, user.id, cart) != conf.snapshot_hash:
         raise PolicyError(ErrorCode.CART_CHANGED,
                           "The cart or its prices changed after the preview. Call preview_order again.")
 
@@ -163,6 +166,9 @@ def place_order(db: Session, user: User, confirmation_id: str, approve_high_valu
     conf.consumed_at = now
     conf.order_id = order.id
     cart_svc.clear_cart(db, user)
+    group = cart_svc.open_group(db, user.id, lock=True)
+    if group is not None:  # the group order is done; the owner's next cart is a solo cart again
+        group.status, group.order_id, group.closed_at = "ordered", order.id, now
     db.flush()
     ticker.notify()
     return order_view(db, order, now) | {"idempotent_replay": False}

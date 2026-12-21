@@ -5,6 +5,7 @@ import {
   ALLERGENS, CITIES, DIETS, ApiError, api, inr, streamChat, tokenStore, watchOrder,
   type Cart, type GenieReply, type Order, type Preview, type Profile, type StreamEvent, type TraceEntry,
 } from "@/lib/api";
+import { GroupPanel } from "./GroupPanel";
 import { canListen, canSpeak, listen, micErrorMessage, speak, speakPref, stopSpeaking, type Recognition } from "@/lib/voice";
 
 type LiveStep = { index: number; tool: string; args: Record<string, unknown>; by: string; done?: boolean;
@@ -228,6 +229,7 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
 
         <aside className="flex w-full flex-col gap-3 overflow-y-auto lg:w-96">
           <CartPanel cart={cart} />
+          <GroupPanel onOwnerCart={setCart} onAuthError={handleErr} />
           <OrdersPanel orders={orders} onCancel={cancelOrder} />
         </aside>
       </div>
@@ -331,6 +333,9 @@ function CartPanel({ cart }: { cart: Cart | null }) {
   return (
     <div className="rounded-2xl bg-white p-4 shadow">
       <h2 className="mb-2 font-semibold">Cart</h2>
+      {cart?.group && (
+        <p className="mb-1 text-xs text-orange-700">Group order ({cart.group.member_count} people): every item is checked against everyone&apos;s diet and allergies.</p>
+      )}
       {!cart || cart.items.length === 0 ? (
         <p className="text-sm text-gray-500">Empty</p>
       ) : (

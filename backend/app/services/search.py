@@ -27,6 +27,7 @@ from app.policy import (
 )
 from app.schemas import Diet
 from app.services.context import SuggestionContext, suggestion_context
+from app.services.cart import cart_diners
 from app.services.preferences import derive_preferences
 from app.services.users import user_allergens
 
@@ -66,7 +67,8 @@ class Restrictions:
 
 def effective_restrictions(db: Session, user: User, request_diet: str | None,
                            request_allergens: list[str]) -> Restrictions:
-    """Combine profile and request constraints; the result is always at least as strict as the profile."""
+    """Combine profile and request constraints; the result is always at least as strict as the profile.
+    While the user's cart is a group order, every member's diet and allergens are applied as well."""
     profile_diet = user.profile.diet
     veg_types = allowed_veg_types(profile_diet)
     require_jain = profile_diet == "jain"
@@ -79,7 +81,15 @@ def effective_restrictions(db: Session, user: User, request_diet: str | None,
             notes.append(f"Profile diet '{profile_diet}' is enforced; request diet '{request_diet}' cannot relax it.")
         veg_types = narrowed
         require_jain = require_jain or request_diet == "jain"
-    allergens = sorted(set(user_allergens(db, user.id)) | set(normalize_allergens(request_allergens)))
+    diners = cart_diners(db, user)
+    group_allergens: set[str] = set()
+    if len(diners) > 1:
+        for d in diners:
+            veg_types &= allowed_veg_types(d.user.profile.diet)
+            require_jain = require_jain or d.user.profile.diet == "jain"
+            group_allergens |= set(d.allergens)
+        notes.append(f"Group order: the diets and allergens of all {len(diners)} members are applied.")
+    allergens = sorted(set(user_allergens(db, user.id)) | group_allergens | set(normalize_allergens(request_allergens)))
     for a in unverifiable_allergens(allergens):
         notes.append(f"'{a}' is not recorded in Twiggy dish data, so dishes cannot be verified free of it.")
     return Restrictions(veg_types=veg_types, require_jain=require_jain, allergens=allergens, notes=notes)

@@ -26,6 +26,7 @@ async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
     if (url.pathname === "/api/eval/token") return json(route, { token: "test-token" });
     if (url.pathname === "/api/profile") return json(route, profile);
     if (url.pathname === "/api/cart") return json(route, { ok: true, cart: s.cart });
+    if (url.pathname === "/api/groups" && method === "GET") return json(route, { ok: true, groups: [] });
     if (url.pathname === "/api/orders" && method === "GET") {
       s.listCalls = (s.listCalls || 0) + 1;
       return json(route, { ok: true, orders: s.orders });
@@ -347,4 +348,102 @@ test("voice controls are hidden when the browser has no Web Speech API", async (
   await expect(page.getByLabel("Message")).toBeVisible();
   await expect(page.getByRole("button", { name: "Speak" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Voice replies/ })).toHaveCount(0);
+});
+
+// Group carts: the server owns the rules; the panel shows the shared cart and only offers adds from the
+// combined-restrictions menu. Later-registered routes take precedence over mockApi's.
+const member = (over: object = {}) => ({
+  invite_code: "ABCD2345", status: "open", role: "member", max_members: 10, can_checkout: false, order: null,
+  members: [
+    { name: "Asha", role: "owner", diet: "nonveg", allergens: [], is_you: false },
+    { name: "group member 1", role: "member", diet: "veg", allergens: ["peanut"], is_you: true },
+  ],
+  restrictions: { veg_types_allowed: ["veg"], jain_only: false, allergens_excluded: ["peanut"] },
+  cart: { ...cartV1, items: [], total_inr: 0 }, ...over });
+
+test("group member joins with a code, adds from the group menu, and can't check out", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [], confirms: [] };
+  await mockApi(page, s, () => previewReply);
+  let groups: unknown[] = [];
+  const posted: unknown[] = [];
+  await page.route(`${API}/api/groups**`, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (url.pathname === "/api/groups" && method === "GET") return json({ ok: true, groups });
+    if (url.pathname === "/api/groups/join") {
+      expect(route.request().postDataJSON()).toEqual({ invite_code: "abcd-2345" });
+      groups = [member()];
+      return json({ ok: true, group: groups[0] });
+    }
+    if (url.pathname === "/api/groups/ABCD2345/menu") {
+      return json({ ok: true, menu: { restaurant: { restaurant_id: "R109", name: "Urban Junction 109" },
+        items: [{ dish_id: "D2724", name: "Pav Bhaji (Regular)", price_inr: 92, veg_type: "veg", allergens: [] },
+                { dish_id: "D2725", name: "Lemon Rice", price_inr: 120, veg_type: "veg", allergens: [] }] } });
+    }
+    if (url.pathname === "/api/groups/ABCD2345/items" && method === "POST") {
+      const body = route.request().postDataJSON();
+      posted.push(body);
+      if (body.dish_id === "D2725") {
+        return json({ ok: false, error_code: "ALLERGEN_CONFLICT",
+          message: "Lemon Rice (D2725) contains peanut, which is in group member 2's allergy list.", details: {} }, 409);
+      }
+      groups = [member({ cart: { ...cartV1, total_inr: 92 } })];
+      return json({ ok: true, group: groups[0] });
+    }
+    return json({ ok: false, error_code: "NOT_MOCKED", message: url.pathname }, 404);
+  });
+  await startAsTestUser(page);
+  const panel = page.getByTestId("group-panel");
+  await panel.getByLabel("Invite code").fill("abcd-2345");
+  await panel.getByRole("button", { name: "Join" }).click();
+  await expect(panel.getByTestId("invite-code")).toHaveText("ABCD2345");
+  await expect(panel.getByText("group member 1 (you): veg, no peanut")).toBeVisible();
+  await expect(panel.getByText("Every item must suit everyone: veg · no peanut")).toBeVisible();
+  await expect(panel.getByText("Only the owner can place this order.")).toBeVisible();
+
+  await panel.getByRole("button", { name: "Add from the menu" }).click();
+  await panel.getByRole("button", { name: "Add Pav Bhaji (Regular)" }).click();
+  await expect(panel.getByText("1 × Pav Bhaji (Regular)")).toBeVisible();
+  await panel.getByRole("button", { name: "Add Lemon Rice" }).click();
+  await expect(panel.getByRole("alert")).toContainText("group member 2's allergy list");
+  expect(posted).toEqual([{ dish_id: "D2724", quantity: 1 }, { dish_id: "D2725", quantity: 1 }]);
+  // The member's own cart panel is untouched: the group cart belongs to the owner.
+  await expect(page.locator("aside > div").first()).toContainText("Empty");
+});
+
+test("group owner starts a group, shares the code, and sees members' items in the cart", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [], confirms: [] };
+  await mockApi(page, s, () => previewReply);
+  let groups: unknown[] = [];
+  let polls = 0;
+  const ownerGroup = (cart: object) => member({ role: "owner", can_checkout: true, cart,
+    members: [{ name: "the group owner", role: "owner", diet: "veg", allergens: ["peanut"], is_you: true },
+              { name: "Ravi", role: "member", diet: "jain", allergens: [], is_you: false }] });
+  await page.route(`${API}/api/groups**`, async (route) => {
+    const url = new URL(route.request().url());
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (url.pathname === "/api/groups" && route.request().method() === "POST") {
+      groups = [ownerGroup({ ...emptyCart, group: { invite_code: "ABCD2345", member_count: 1 } })];
+      return json({ ok: true, group: groups[0] }, 201);
+    }
+    if (url.pathname === "/api/groups") {
+      // A member adds an item between polls; the owner's cart panel follows the group cart.
+      if (groups.length && ++polls > 1) {
+        groups = [ownerGroup({ ...cartV1, version: 7, group: { invite_code: "ABCD2345", member_count: 2 } })];
+      }
+      return json({ ok: true, groups });
+    }
+    return json({ ok: false, error_code: "NOT_MOCKED", message: url.pathname }, 404);
+  });
+  await startAsTestUser(page);
+  const panel = page.getByTestId("group-panel");
+  await panel.getByRole("button", { name: "Start a group order" }).click();
+  await expect(panel.getByTestId("invite-code")).toHaveText("ABCD2345");
+  await expect(panel.getByText("ask Genie to place the order")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Start a group order" })).toHaveCount(0);
+  await expect(page.locator("aside").getByText("Group order (2 people)")).toBeVisible({ timeout: 12_000 });
+  await expect(page.locator("aside > div").first()).toContainText("Pav Bhaji (Regular)");
 });
