@@ -136,7 +136,8 @@ def order_view(db: Session, order: Order, now: datetime | None = None) -> dict[s
         "restaurant": {"restaurant_id": restaurant.id, "name": restaurant.name, "city": restaurant.city},
         "items": [
             {"dish_id": i.dish_id, "name": i.dish_name, "unit_price_inr": i.unit_price_inr, "quantity": i.quantity,
-             "line_total_inr": i.unit_price_inr * i.quantity, "veg_type": i.veg_type, "allergens": i.allergens}
+             "line_total_inr": i.unit_price_inr * i.quantity, "veg_type": i.veg_type,
+             "jain_friendly": i.jain_friendly, "allergens": i.allergens}
             for i in order.items
         ],
         "total_inr": order.total_inr,
