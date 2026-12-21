@@ -14,11 +14,21 @@ from pydantic import AnyHttpUrl, BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import (
+    CallToolResult,
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ElicitResult,
+    InputRequiredResult,
+    TextContent,
+    ToolAnnotations,
+)
+from mcp_types.version import is_version_at_least
 
 from app.auth import TOKEN_SCOPE, InvalidToken, decode_access_token
 from app.config import get_settings
@@ -111,6 +121,47 @@ Quantity = Annotated[int, Field(ge=1, le=MAX_QUANTITY, description=f"Quantity, 1
 MaxTotal = Annotated[int | None, Field(gt=0, description=(
     "Hard cap in rupees on the whole cart total, when the user states one (e.g. 'under 300' -> 300). "
     "Stored on the cart and enforced on every later change."))]
+
+
+# Task 22: clients on protocol >= 2026-07-28 that declare form elicitation get the second high-value approval as
+# an `InputRequiredResult` (the form is shown to the user by the client). Everyone else keeps the plain
+# `approve_high_value` flag contract; the server-side check in checkout.place_order is the same either way.
+ELICIT_KEY = "approve_high_value"
+_INPUT_REQUIRED_VERSION = "2026-07-28"
+
+
+def _supports_elicitation(ctx: Context) -> bool:
+    version = ctx.protocol_version
+    if version is None or not is_version_at_least(version, _INPUT_REQUIRED_VERSION):
+        return False
+    caps = ctx.client_capabilities
+    el = caps.elicitation if caps is not None else None
+    return el is not None and (el.form is not None or el.url is None)
+
+
+def _elicited_approval(ctx: Context) -> bool | None:
+    """True/False when the client answered our approval form this round, None when it didn't."""
+    answer = (ctx.input_responses or {}).get(ELICIT_KEY)
+    if not isinstance(answer, ElicitResult):
+        return None
+    return answer.action == "accept" and (answer.content or {}).get("approve") is True
+
+
+def _high_value_elicitation(result: CallToolResult) -> InputRequiredResult:
+    d = (result.structured_content or {}).get("data") or {}
+    message = (f"This order totals Rs {d.get('total_inr')}, above the Rs {d.get('threshold_inr')} high-value "
+               "limit. Approve placing it?")
+    schema = {"type": "object", "required": ["approve"],
+              "properties": {"approve": {"type": "boolean", "title": "Place this order",
+                                         "description": "Tick to approve this high-value order."}}}
+    return InputRequiredResult(input_requests={ELICIT_KEY: ElicitRequest(
+        params=ElicitRequestFormParams(message=message, requested_schema=schema))})
+
+
+def _error_code(result: ToolResult | CallToolResult) -> str | None:
+    if isinstance(result, CallToolResult):
+        return (result.structured_content or {}).get("error_code")
+    return result.error_code
 
 
 def build_mcp_server() -> MCPServer:
@@ -242,13 +293,25 @@ def build_mcp_server() -> MCPServer:
                                           open_world_hint=False))
     async def place_order(
         confirmation_id: Annotated[str, Field(max_length=200, description="From the latest preview_order.")],
+        ctx: Context,
         approve_high_value: Annotated[bool, Field(description=(
             "Set true only after the user gave a second explicit approval for a total above Rs 2,000."))] = False,
-    ) -> ToolResult:
+    ) -> ToolResult | InputRequiredResult:
         """Place the order for the previewed cart. Only call this after the user explicitly confirmed the
         preview. Fails if the confirmation is missing, expired, already used, belongs to someone else, or the
         cart changed since the preview. Retrying with a used confirmation_id returns the same order."""
-        return await _run(lambda db, u: checkout.place_order(db, u, confirmation_id, approve_high_value))
+        elicited = None if approve_high_value else _elicited_approval(ctx)
+        approved = approve_high_value or elicited is True
+        result = await _run(lambda db, u: checkout.place_order(db, u, confirmation_id, approved))
+        if _error_code(result) != ErrorCode.HIGH_VALUE_APPROVAL_REQUIRED or approved:
+            return result
+        if elicited is False:
+            return _error(ErrorCode.HIGH_VALUE_APPROVAL_REQUIRED,
+                          "The user did not approve this high-value order, so nothing was placed.",
+                          (result.structured_content or {}).get("data"))
+        if _supports_elicitation(ctx):
+            return _high_value_elicitation(result)
+        return result
 
     @mcp.tool(annotations=read_only)
     async def track_order(

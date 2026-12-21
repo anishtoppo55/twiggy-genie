@@ -30,7 +30,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 19: Voice (real-microphone check in Chrome/Edge deferred to the live walkthrough)
 - [x] Task 20: Time- and weather-aware suggestions (live Genie wording check deferred to the Task 12 eval step)
 - [x] Task 21: Group carts
-- [ ] Task 22: MCP elicitation (optional)
+- [x] Task 22: MCP elicitation (optional)
 
 ## Demo log
 
@@ -160,6 +160,11 @@ Plan: [implementation.md](implementation.md)
 - Tests: `tests/integration/test_groups.py` (13): code format and idempotent create, owner adds checked against members, member adds checked against everyone (jain × peanut), join refused on conflicting items, cap applies to members, owner-only checkout and group closing, join/leave after preview → `CART_CHANGED`, member profile change blocks preview and placement, owner search/menu use combined restrictions and revert after leave, access rules (stranger 404, member can't disband, owner can't leave, disband keeps items), group full, REST end to end, MCP `add_to_cart`/`search_restaurants` over real HTTP. Full suite `cd backend && .venv/bin/pytest -q` → 406 passed, 1 skipped (live Gemini). Web: `npm run lint` clean, `npm run build` OK, `npx playwright test` → 10 passed (new: member joins, adds from the group menu, sees a server-side allergen error, can't check out; owner starts a group and the cart panel follows members' adds).
 - No live Gemini needed. Deferred to the redeploy step: running the migration on EC2 (automatic via the entrypoint).
 
+### Task 22
+- `place_order` (MCP) takes the request `Context`. When the call has no `approve_high_value` and the service returns `HIGH_VALUE_APPROVAL_REQUIRED`, a client on protocol 2026-07-28 that declared form elicitation gets an `InputRequiredResult` with one form request (key `approve_high_value`, message with the total and threshold, schema `{approve: boolean}`). The SDK client shows it and retries; on `accept` with `approve=true` the server calls `checkout.place_order(..., approve_high_value=True)`, which re-runs every check (owner, expiry, cart version and snapshot, open hours, diet, allergens, cap). Decline, cancel or `approve=false` returns `HIGH_VALUE_APPROVAL_REQUIRED` ("The user did not approve…") and places nothing. Handshake-era clients, clients without elicitation and Genie's own MCP client (no elicitation callback) keep the plain typed error, so the `approve_high_value` flag contract and Genie's `high_value_confirm` flow are unchanged. `place_order` stays hidden from the LLM.
+- Demo: `cd backend && .venv/bin/pytest -q tests/integration/test_mcp_elicitation.py` → 8 passed (real uvicorn + SDK `Client(elicitation_callback=...)`): accept places the ₹3,430 order after exactly one form; decline / cancel / accept-false place nothing and the flag still works afterwards; the flag skips the form; a ₹343 order is never elicited; an approved form doesn't rescue a bad confirmation_id; a `mode="legacy"` client gets the plain error.
+- Tests: full suite `cd backend && .venv/bin/pytest -q` → 414 passed, 1 skipped (live Gemini). No live Gemini needed.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -193,6 +198,8 @@ Plan: [implementation.md](implementation.md)
 - **Voice (Task 19):** speech-to-text fills the message box and never sends by itself, so a misheard phrase can't reach the approval step without the customer seeing it. Spoken approvals use the same chat path and server-side parser as typed ones. Read-aloud is off by default.
 
 - **Group carts (Task 21):** the group cart is the owner's normal cart, so checkout, caps, version checks and the `place_order` rules are reused unchanged and only the owner can place it. Any member can change any line (no per-person ownership of lines). Members add from the restaurant already in the cart; the owner picks the restaurant (usually through Genie). Members' diets and allergies are visible to the group, since the shared rules depend on them; emails and user IDs are not. Joining is refused rather than leaving the cart invalid when existing items conflict with the joiner.
+
+- **MCP elicitation (Task 22):** elicitation is used only through `InputRequiredResult` (protocol 2026-07-28), not the older mid-call `elicitation/create` request, because the server runs stateless Streamable HTTP. The form answer counts as the same approval as `approve_high_value=true`: a client could fake either, so it adds no new trust, and all other checks stay server-side.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
 

@@ -10,10 +10,10 @@ from mcp.client.streamable_http import streamable_http_client
 
 
 @asynccontextmanager
-async def mcp_client(base_url: str, token: str | None):
+async def mcp_client(base_url: str, token: str | None, **client_kwargs):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30.0, read=120.0)) as http:
-        async with Client(streamable_http_client(f"{base_url}/mcp", http_client=http)) as client:
+        async with Client(streamable_http_client(f"{base_url}/mcp", http_client=http), **client_kwargs) as client:
             yield client
 
 

@@ -111,7 +111,10 @@ stateless, bearer token from the eval-token or login endpoints.
 Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`,
 `track_order`, `cancel_order`, plus `update_cart_item`, `remove_from_cart` and `replace_cart_item`. None of them
 take a user ID: identity comes only from the token. `place_order` needs the `confirmation_id` from a
-`preview_order` of the current cart, and above ₹2,000 also `approve_high_value=true`.
+`preview_order` of the current cart, and above ₹2,000 also `approve_high_value=true`. Clients on MCP protocol
+2026-07-28 that declare form elicitation can instead call `place_order` without the flag: the server answers with
+an `InputRequiredResult` asking the user to approve the total, and places the order only if the user ticks
+`approve`.
 
 ### Gemini CLI
 
