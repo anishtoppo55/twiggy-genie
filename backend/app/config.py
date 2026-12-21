@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     rider_speed_kmh: float = 20.0
 
     # Rate limits (slowapi syntax)
+    rate_limit_enabled: bool = True
     eval_token_rate_limit: str = "120/minute"
     auth_rate_limit: str = "30/minute"
 

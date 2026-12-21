@@ -11,6 +11,7 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("JWT_SECRET", "test-secret-0123456789abcdef0123456789abcdef")
 os.environ.setdefault("ENFORCE_OPEN_HOURS", "false")
 os.environ.setdefault("GEMINI_API_KEY", "")
+os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -55,3 +56,18 @@ def db(seeded_db):
     finally:
         session.rollback()
         session.close()
+
+
+@pytest.fixture(scope="session")
+def app(seeded_db):
+    from app.main import create_app
+
+    return create_app()
+
+
+@pytest.fixture(scope="session")
+def client(app):
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as c:
+        yield c
