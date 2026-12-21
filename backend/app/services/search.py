@@ -93,7 +93,12 @@ def _eligibility_conditions(r: Restrictions) -> list[Any]:
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = {"a", "an", "the", "some", "from", "for", "of", "and", "with", "me", "please", "order", "get", "i",
-              "want", "food", "dish", "dishes"}
+              "want", "food", "dish", "dishes",
+              # Descriptive words: these are attributes (use spice/price/ETA filters), not dish names.
+              "spicy", "spice", "hot", "mild", "light", "nice", "tasty", "good", "best", "cheap", "something",
+              "anything", "meal", "lunch", "dinner", "breakfast", "snack", "quick", "fast", "delicious",
+              "vegetarian", "veg", "nonveg", "non", "jain", "eggetarian", "under", "within", "free", "no",
+              "without", "item", "items", "two", "one"}
 
 
 def _query_words(query: str | None) -> list[str]:
@@ -218,6 +223,12 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
         message = ("No restaurants or dishes match these filters within your dietary and allergen restrictions. "
                    "Hard restrictions are never relaxed; consider changing a flexible filter "
                    "(price, spice, ETA, cuisine or query).")
+        if words:
+            without_query = search(db, user, f.model_copy(update={"query": None, "limit": 1,
+                                                                   "dishes_per_restaurant": 1}), now)
+            if without_query["restaurant_count"]:
+                message = (f"No dish or restaurant name matches the query {f.query!r}, but other dishes match the "
+                           "remaining filters. The query is only for dish or restaurant names; retry without it.")
     return {
         "city": city,
         "applied_filters": {

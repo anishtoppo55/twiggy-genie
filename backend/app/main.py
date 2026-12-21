@@ -56,6 +56,18 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
     app.state.mcp = mcp
+
+    def default_genie():
+        from app.agent.llm import LLMUnavailable, build_llm
+        from app.agent.loop import Genie
+
+        try:
+            llm = build_llm()
+        except LLMUnavailable:
+            llm = None
+        return Genie(llm, settings.mcp_url, settings.agent_max_tool_calls, settings.agent_turn_timeout_seconds)
+
+    app.state.genie_factory = default_genie
     app.state.limiter = limiter
 
     @app.exception_handler(PolicyError)
@@ -93,12 +105,14 @@ def create_app() -> FastAPI:
     from app.api import auth as auth_api
     from app.api import cart as cart_api
     from app.api import catalog as catalog_api
+    from app.api import genie as genie_api
     from app.api import orders as orders_api
 
     app.include_router(auth_api.router)
     app.include_router(catalog_api.router)
     app.include_router(cart_api.router)
     app.include_router(orders_api.router)
+    app.include_router(genie_api.router)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict:

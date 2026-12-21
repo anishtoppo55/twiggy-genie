@@ -39,7 +39,7 @@ services:
       STATUS_STEP_SECONDS: ${STATUS_STEP_SECONDS:-30}
       CONFIRMATION_TTL_SECONDS: ${CONFIRMATION_TTL_SECONDS:-300}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       TWIGGY_ENV_FILE: /nonexistent
     expose:
       - "8000"

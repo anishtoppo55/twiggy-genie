@@ -24,6 +24,7 @@ from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+LIVE: dict = {}
 
 
 def _reset_schema() -> None:
@@ -119,7 +120,10 @@ def live_server(seeded_db):
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    config = uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning", lifespan="on")
+    live_app = create_app()
+    LIVE["app"] = live_app
+    LIVE["url"] = f"http://127.0.0.1:{port}"
+    config = uvicorn.Config(live_app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()

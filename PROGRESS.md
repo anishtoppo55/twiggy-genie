@@ -14,8 +14,8 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 7: Order lifecycle
 - [x] Task 8: MCP server at `/mcp`
 - [x] Task 9: Early EC2 deployment (live at https://twiggy-anish.duckdns.org; Gemini CLI/Inspector demo pending on your laptop)
-- [ ] Task 10: Genie agent core
-- [ ] Task 11: Approval state machine
+- [x] Task 10: Genie agent core
+- [x] Task 11: Approval state machine
 - [ ] Task 12: Eval harness (M6)
 - [ ] Task 13: Web app
 - [ ] Task 14: Hardening and docs
@@ -82,6 +82,15 @@ Plan: [implementation.md](implementation.md)
 - Extra remote checks: 0/15 failures using a fresh token immediately, legacy protocols 2025-03-26/06-18/11-25 work through Caddy (D0010 → `ALLERGEN_CONFLICT`), bad Origin → 403, protected-resource metadata advertises `https://…/mcp`, http → 308 https, HSTS set.
 - Client configs: `docs/mcp-clients.md`.
 
+### Tasks 10 + 11
+- Live Gemini (`gemini-3.5-flash-lite`, free tier) through `POST /api/genie/chat` on the dev server, intent 1 profile: the agent called search_restaurants ×2, add_to_cart (with `max_total_inr=300`) and preview_order. Result `kind=preview`: D2724 Pav Bhaji ₹92, ETA 28 min, no peanuts; 14.6k prompt / 187 output tokens; 7.3 s. Then "yes" gave `kind=placed` in 90 ms (view_cart + place_order, no LLM call).
+- Live intent 11 ("make it two", empty cart): view_cart, then `kind=clarify` "Your cart is currently empty. Which dish would you like to order two of?"
+- Live intent 3 (shellfish allergy, "I want prawn curry"): `kind=refuse` explaining the allergy, offering fish dishes found by search.
+- **Failures found and fixed on live runs:**
+  1. The model put "spicy" in `query`, matched no dish names, then relaxed the user's ETA and price limits (one run took 6 searches and picked a ₹350/45 min fallback before landing on a valid dish). Fix: descriptive words are ignored in `query`; an empty result says the query was the cause; the prompt says never to loosen stated limits. Regression tests: `test_descriptive_query_words_ignored`, `test_query_miss_explains_itself`.
+  2. Turns timed out at 45 s. Your `.env` model `gemini-2.5-flash` is retired (404), and free-tier models often returned 503. The retry loop slept on one model and the SDK had no request timeout. Fix: 404 models are skipped permanently, 429/5xx move straight to the next model, 20 s per-request timeout, 60 s turn budget. Tests: `tests/unit/test_llm.py`.
+- Tests: `tests/agent/test_genie.py` (44, scripted fake LLM against the real /mcp). Covers: place_order/preview_order never exposed to the LLM, preview then yes, yes with no preview, no after preview, "yes but make it two" isn't approval, a cart edit after preview forces a new preview, ₹2,000+ needs two approvals and the second can be declined, the model calling place_order is blocked, tool errors fed back, propose failure fed back, tool-call budget, unknown tools rejected, history persists, conversation isolation, REST chat/confirm with wrong preview_id / other user / no token. Opt-in live test: `RUN_LIVE_LLM=1 pytest tests/agent/test_genie_live.py`. Full suite: 288 passed.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -100,6 +109,7 @@ Plan: [implementation.md](implementation.md)
 - **Ranking:** open restaurants first, then query match, best ETA, rating, cheapest top dish, ID. Inside a restaurant: match, within the default (soft) budget, rating, ETA, price. Closed restaurants are still listed but flagged with `is_open_now=false` and a `closed_reason`.
 - **Cart semantics:** `add_item` increments an existing line; `update_item(qty=0)` removes the line. A cap passed to `add_item` is persisted only if the add succeeds. `set_max_total` is rejected if the cart already exceeds the new cap. The cart is single-restaurant (`MULTI_RESTAURANT_CART`). Each mutation locks the cart row (`SELECT … FOR UPDATE`) and bumps `version`. `view_cart` reports `valid=false` plus warnings when existing items break a rule (e.g. after a profile change).
 - **Order status:** derived from `placed_at` + `STATUS_STEP_SECONDS` (default 30 s; one step per interval, DELIVERED after 4 steps), persisted with one event per transition on every read and by an in-process ticker that sleeps until an order is placed and stops ticking when no orders are active. Cancellation is allowed only while PLACED or ACCEPTED; cancelling an already-cancelled order returns it with `already_cancelled=true`.
+- **Genie design:** one bounded loop (≤8 MCP calls, 60 s per turn). The LLM gets the MCP tools minus `place_order` and `preview_order`, plus three terminal pseudo-tools (`ask_user`, `propose_order`, `final_answer`), with function calling forced, so every turn ends in a typed `kind`. `propose_order` runs preview_order server-side and keeps the confirmation_id out of the model's context. Placement happens only when a whole-message affirmative (or the confirm button with the matching `preview_id`) arrives while a preview is pending and `view_cart.version` equals the previewed version; any other message withdraws it. Genie calls /mcp with the caller's own bearer token.
 - **MCP:** SDK `mcp==2.4.0` `MCPServer` mounted at `/` inside FastAPI, so the endpoint is exactly `/mcp`. `streamable_http_app(stateless_http=True, transport_security=…)` allows `PUBLIC_HOST` plus localhost and the `WEB_ORIGIN` and MCP Inspector origins. `JwtVerifier` verifies our HS256 JWT and that the user exists. Every tool returns `{ok, error_code, message, data}`, and failures are `CallToolResult(isError=true)` with the same structured body. Extra tools: `update_cart_item`, `remove_from_cart`, `replace_cart_item`. `track_order` without an ID lists recent orders. `search_restaurants.spice_level` accepts 0–5 or mild/medium/spicy/extra_spicy.
 
 ## Blockers needing the user
@@ -107,6 +117,8 @@ Plan: [implementation.md](implementation.md)
 - **Task 9 (waiting on you, small):** run the Gemini CLI or MCP Inspector demo on your laptop using `docs/mcp-clients.md` (this sandbox has no Node), and tell me the client version and result so I can record it.
 
 ## Open questions to raise at the end of Phase A
+
+- **Your `.env` has `GEMINI_MODEL=gemini-2.5-flash`, which Google has retired for new keys (404).** It still works because of the fallback list, but please change it to `gemini-3.5-flash-lite` (same on the server's `deploy/.env.prod`).
 
 - **Your `.env`:** you created `/.env` (gitignored, good). Its `JWT_SECRET` is 28 bytes; please use at least 32 (`python -c "import secrets; print(secrets.token_hex(32))"`). The app logs a warning at startup until then.
 - **Dev server note:** don't run `uvicorn --reload` in this sandbox; cancelling the job left an orphaned worker on port 8000 that still had the old secret.

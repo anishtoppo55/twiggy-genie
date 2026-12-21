@@ -49,10 +49,12 @@ class Settings(BaseSettings):
 
     # Agent / LLM
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    # Tried in order when the primary model is unavailable (404/429/5xx).
+    gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash,gemini-3.6-flash"
     mcp_url: str = "http://127.0.0.1:8000/mcp"
     agent_max_tool_calls: int = 8
-    agent_turn_timeout_seconds: float = 45.0
+    agent_turn_timeout_seconds: float = 60.0
 
 
 @lru_cache

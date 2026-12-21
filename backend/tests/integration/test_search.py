@@ -184,3 +184,18 @@ def test_rest_search_and_menu(client, make_user):
     assert r.status_code == 200 and r.json()["restaurant"]["restaurant_id"] == "R004"
     assert client.get("/api/restaurants/R999/menu", headers=h).status_code == 404
     assert client.get("/api/restaurants").status_code == 401
+
+
+def test_descriptive_query_words_ignored(db, make_user, load_user):
+    """Regression (live Gemini run): the model sent query='spicy', which matched no dish names, then relaxed
+    the user's ETA and price limits to find something."""
+    uid, _ = make_user(diet="veg", allergens=["peanut"], city="Bengaluru")
+    a = run(db, load_user, uid, query="spicy", max_price=300, min_spice=3, max_eta=30)
+    b = run(db, load_user, uid, max_price=300, min_spice=3, max_eta=30)
+    assert a["restaurants"] == b["restaurants"] and a["restaurants"]
+
+
+def test_query_miss_explains_itself(db, make_user, load_user):
+    uid, _ = make_user(diet="veg", city="Bengaluru")
+    res = run(db, load_user, uid, query="pizza", max_price=300)
+    assert res["restaurants"] == [] and "retry without it" in res["message"]
