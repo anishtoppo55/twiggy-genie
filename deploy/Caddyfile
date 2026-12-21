@@ -1,0 +1,19 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8000 {
+		# Stream SSE / MCP responses immediately instead of buffering them.
+		flush_interval -1
+		transport http {
+			read_timeout 10m
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	log {
+		output stdout
+		format console
+	}
+}

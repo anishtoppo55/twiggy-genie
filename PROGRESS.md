@@ -13,7 +13,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 6: Two-phase checkout
 - [x] Task 7: Order lifecycle
 - [x] Task 8: MCP server at `/mcp`
-- [ ] Task 9: Early EC2 deployment
+- [ ] Task 9: Early EC2 deployment (deploy files done; waiting for the user to provision AWS and DuckDNS)
 - [ ] Task 10: Genie agent core
 - [ ] Task 11: Approval state machine
 - [ ] Task 12: Eval harness (M6)
@@ -97,7 +97,7 @@ Plan: [implementation.md](implementation.md)
 
 ## Blockers needing the user
 
-(none blocking yet)
+- **Task 9 (waiting on you):** provision AWS EC2 and DuckDNS by following `deploy/README.md` steps 1–6, then send me the DuckDNS hostname. I'll run `scripts/smoke_remote.py` against it and set up the Gemini CLI demo. Docker isn't available in this sandbox, so the image build is first tested on the server.
 
 ## Open questions to raise at the end of Phase A
 

@@ -1,0 +1,66 @@
+# Production stack for one EC2 instance. Run from the repo root:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+name: twiggy
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_DB: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy"]
+      interval: 5s
+      retries: 20
+    # Small-instance tuning (t3.micro: 1 GB RAM).
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=40"]
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://twiggy:${POSTGRES_PASSWORD}@db:5432/twiggy
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      API_BASE_URL: https://${DOMAIN:?set DOMAIN}
+      MCP_RESOURCE_URL: https://${DOMAIN}/mcp
+      PUBLIC_HOST: ${DOMAIN}
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+      MCP_URL: http://127.0.0.1:8000/mcp
+      ENFORCE_OPEN_HOURS: ${ENFORCE_OPEN_HOURS:-true}
+      STATUS_STEP_SECONDS: ${STATUS_STEP_SECONDS:-30}
+      CONFIRMATION_TTL_SECONDS: ${CONFIRMATION_TTL_SECONDS:-300}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      TWIGGY_ENV_FILE: /nonexistent
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

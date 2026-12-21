@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+!**/.env.prod.example
+deploy/.env.prod
 
 # Local toolchain (uv, Python, Postgres binaries, data dir)
 .tools/

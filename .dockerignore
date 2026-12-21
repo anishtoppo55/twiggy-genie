@@ -1,0 +1,12 @@
+.git
+.tools
+.kiro
+.env
+.env.*
+deploy/.env.prod
+**/.venv
+**/__pycache__
+**/.pytest_cache
+web/node_modules
+web/.next
+evals/reports
