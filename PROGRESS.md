@@ -27,7 +27,7 @@ Plan: [implementation.md](implementation.md)
 
 ### Phase C: Bonus
 - [x] Task 18: Hinglish (live run of the 5 Hinglish cases deferred to the Task 12 eval step)
-- [ ] Task 19: Voice
+- [x] Task 19: Voice (real-microphone check in Chrome/Edge deferred to the live walkthrough)
 - [ ] Task 20: Time- and weather-aware suggestions
 - [ ] Task 21: Group carts
 - [ ] Task 22: MCP elicitation (optional)
@@ -136,6 +136,12 @@ Plan: [implementation.md](implementation.md)
 - Tests: `tests/agent/test_hinglish_evals.py` (7) runs each of the 5 cases through the real harness (`run_intent`) and scorer against a live server with a scripted LLM: every expectation passes (101/102 preview → placed on "haan, order kar do", total within cap; 103 refuse, no order; 104 clarify; 105 preview → high_value_confirm → placed at ₹3,430), plus case-file well-formedness and the Hinglish scripted user. Parser cases added to `tests/agent/test_genie.py`; prompt check in `tests/unit/test_prompts.py`. Full suite: `cd backend && .venv/bin/pytest -q` → 366 passed, 1 skipped. No web code changed.
 - Deferred to the Task 12 eval step (Gemini quota exhausted): the live run of the 5 Hinglish cases, with Postgres and the dev API up: `backend/.venv/bin/python evals/run_evals.py --base-url http://127.0.0.1:8000 --intents evals/intents_hinglish.json --pause 10 --server-note "ENFORCE_OPEN_HOURS=<value>"`. Report its success rate separately from the 40 supplied intents.
 
+### Task 19
+- Web only (`web/lib/voice.ts`, `web/components/GenieApp.tsx`); no backend change. A 🎤 button uses the browser `SpeechRecognition` / `webkitSpeechRecognition` (lang `en-IN`, which also transcribes romanised Hinglish, interim results on, one utterance per press). The transcript streams into the message box, appended to anything already typed; the customer reviews it and presses Send. A "Voice replies" toggle in the header (saved in localStorage as `twiggy_speak_replies`) reads each Genie reply aloud with `speechSynthesis` (`hi-IN` voice when the text has Devanagari, else `en-IN`; "₹" read as "rupees"). Speech stops when the mic starts or a message is sent. Both controls are hidden when the browser lacks the API (e.g. Firefox has no SpeechRecognition). Mic errors (permission blocked, no microphone, network) show in the error bar; "no-speech" is ignored.
+- Confirmation is unchanged: a spoken "yes"/"haan, order kar do" is an ordinary chat message to `/api/genie/chat/stream`, so the server's whole-message approval parser and cart-version check decide it. Voice never calls `/api/genie/confirm`; the Confirm buttons work as before.
+- Tests: 3 new Playwright tests with a fake Web Speech API (`web/tests/genie.spec.ts`): interim then final speech fills the box, nothing is sent before Send, the reply is spoken (`en-IN`); a spoken "haan, order kar do" while a preview is pending goes through the chat stream and `/api/genie/confirm` is never called; no mic/voice buttons without the API. `cd web && npm run lint` → clean; `npm run build` → OK; `npx playwright test` → 8 passed. Backend `cd backend && .venv/bin/pytest -q` (with local Postgres) → 366 passed, 1 skipped.
+- Deferred to the live walkthrough: speaking into a real microphone in Chrome/Edge (headless Chromium has no microphone, and the speech service isn't reachable from this sandbox). Needs HTTPS or localhost, which the deployed site has.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -164,6 +170,8 @@ Plan: [implementation.md](implementation.md)
 - **Preference memory (Task 17):** derived on each search from past non-cancelled orders (no stored profile, so it can't go stale or be edited by a tool). It ranks after open status and query match but before ETA, so it changes the order users see; it never filters. Eval users start with no orders, so eval rankings are unaffected.
 
 - **Hinglish (Task 18):** the model handles understanding and replying; approval stays a deterministic whole-message parser, so adding Hinglish words can't make a conditional reply ("haan par…") place an order. The 5 Hinglish cases live in `evals/intents_hinglish.json` and are reported separately from the supplied 40.
+
+- **Voice (Task 19):** speech-to-text fills the message box and never sends by itself, so a misheard phrase can't reach the approval step without the customer seeing it. Spoken approvals use the same chat path and server-side parser as typed ones. Read-aloud is off by default.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
 

@@ -15,7 +15,7 @@ const order = { order_id: "abcd1234-0000", status: "PLACED", restaurant: { name:
   total_inr: 92, eta_minutes: 28, placed_at: new Date().toISOString(), cancelable: true,
   timeline: [{ status: "PLACED", at: new Date().toISOString() }] };
 
-type State = { cart: unknown; orders: unknown[]; confirms: unknown[]; listCalls?: number };
+type State = { cart: unknown; orders: unknown[]; confirms: unknown[]; listCalls?: number; chats?: string[] };
 
 async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
   const json = (route: Route, body: unknown, status = 200) =>
@@ -37,6 +37,7 @@ async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
     }
     if (url.pathname === "/api/genie/chat/stream") {
       const { message } = route.request().postDataJSON();
+      (s.chats ||= []).push(message);
       const reply = { ok: true, ...(chat(message) as typeof previewReply) };
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: toSse(reply) });
     }
@@ -236,4 +237,114 @@ test("the order timeline updates live from pushed status events", async ({ page 
   await expect(card.locator("ol li")).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
   expect(s.listCalls).toBe(1); // no polling: updates arrive on the stream
+});
+
+// Fake Web Speech API: the test drives recognition results and records what would be spoken.
+async function fakeSpeech(page: Page) {
+  await page.addInitScript(() => {
+    type Rec = { onresult: ((e: unknown) => void) | null; onend: (() => void) | null; lang: string };
+    const w = window as unknown as { __rec: Rec | null; __spoken: { text: string; lang: string }[];
+      __say: (text: string, final: boolean) => void; SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
+    w.__rec = null;
+    w.__spoken = [];
+    class FakeRecognition {
+      lang = ""; interimResults = false; continuous = false;
+      onresult: ((e: unknown) => void) | null = null; onerror = null; onend: (() => void) | null = null;
+      start() { w.__rec = this; }
+      stop() { this.onend?.(); w.__rec = null; }
+      abort() { this.onend?.(); w.__rec = null; }
+    }
+    w.SpeechRecognition = FakeRecognition;
+    w.webkitSpeechRecognition = FakeRecognition;
+    w.__say = (text, final) => {
+      const r = w.__rec!;
+      r.onresult?.({ results: [Object.assign([{ transcript: text }], { isFinal: final })] });
+      if (final) r.onend?.();
+    };
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: {
+      speak: (u: { text: string; lang: string }) => w.__spoken.push({ text: u.text, lang: u.lang }),
+      cancel: () => {},
+    } });
+    (window as unknown as { SpeechSynthesisUtterance: unknown }).SpeechSynthesisUtterance =
+      class { lang = ""; constructor(public text: string) {} };
+  });
+}
+
+const say = (page: Page, text: string, final = true) =>
+  page.evaluate(([t, f]) => (window as unknown as { __say: (t: string, f: boolean) => void }).__say(t as string, f as boolean),
+    [text, final]);
+const spoken = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __spoken: { text: string; lang: string }[] }).__spoken);
+
+async function startAsTestUser(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Quick test user" }).click();
+  await page.getByRole("button", { name: "Start as test user" }).click();
+  await expect(page.getByText("Bengaluru · veg · no peanut")).toBeVisible();
+}
+
+test("voice: speech fills the message box, nothing is sent until Send, and replies are read aloud", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [], confirms: [] };
+  await mockApi(page, s, () => previewReply);
+  await fakeSpeech(page);
+  await startAsTestUser(page);
+
+  await page.getByRole("button", { name: "🔈 Voice replies off" }).click();
+  await expect(page.getByRole("button", { name: "🔊 Voice replies on" })).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByRole("button", { name: "Speak" }).click();
+  await expect(page.getByRole("button", { name: "Stop listening" })).toBeVisible();
+  await say(page, "something spicy", false);
+  await expect(page.getByLabel("Message")).toHaveValue("something spicy");
+  await say(page, "something spicy under 300");
+  await expect(page.getByLabel("Message")).toHaveValue("something spicy under 300");
+  await expect(page.getByRole("button", { name: "Speak" })).toBeVisible(); // recognition ended
+  expect(s.chats || []).toHaveLength(0); // speech alone never sends
+
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Here's your order from Urban Junction 109.")).toBeVisible();
+  expect(s.chats).toEqual(["something spicy under 300"]);
+  expect(await spoken(page)).toEqual([{ text: "Here's your order from Urban Junction 109.", lang: "en-IN" }]);
+  expect(s.confirms).toHaveLength(0);
+});
+
+test("voice: a spoken yes goes through the normal chat approval step, not straight to confirm", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [], confirms: [] };
+  const placedReply = { conversation_id: "c1", kind: "placed", text: "Order placed! Order abcd1234.", cart: emptyCart,
+    preview: null, order, trace: [], latency_ms: 80 };
+  await mockApi(page, s, (msg) => {
+    if (msg === "haan, order kar do") { s.orders = [order]; return placedReply; }
+    return previewReply;
+  });
+  await fakeSpeech(page);
+  await startAsTestUser(page);
+  await page.getByLabel("Message").fill("something spicy under 300");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("button", { name: "Confirm order" })).toBeEnabled();
+
+  await page.getByRole("button", { name: "Speak" }).click();
+  await say(page, "haan, order kar do");
+  await expect(page.getByLabel("Message")).toHaveValue("haan, order kar do");
+  expect(s.chats).toEqual(["something spicy under 300"]); // waiting for Send
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Order placed! Order abcd1234.")).toBeVisible();
+  expect(s.chats).toEqual(["something spicy under 300", "haan, order kar do"]);
+  expect(s.confirms).toHaveLength(0); // the server's approval parser decided, via /api/genie/chat/stream
+  await expect(page.getByTestId("order")).toContainText("PLACED");
+});
+
+test("voice controls are hidden when the browser has no Web Speech API", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [], confirms: [] };
+  await mockApi(page, s, () => previewReply);
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.SpeechRecognition;
+    delete w.webkitSpeechRecognition;
+    delete w.speechSynthesis;
+    delete (Window.prototype as unknown as Record<string, unknown>).speechSynthesis;
+  });
+  await startAsTestUser(page);
+  await expect(page.getByLabel("Message")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Speak" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Voice replies/ })).toHaveCount(0);
 });

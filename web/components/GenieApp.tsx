@@ -5,6 +5,7 @@ import {
   ALLERGENS, CITIES, DIETS, ApiError, api, inr, streamChat, tokenStore, watchOrder,
   type Cart, type GenieReply, type Order, type Preview, type Profile, type StreamEvent, type TraceEntry,
 } from "@/lib/api";
+import { canListen, canSpeak, listen, micErrorMessage, speak, speakPref, stopSpeaking, type Recognition } from "@/lib/voice";
 
 type LiveStep = { index: number; tool: string; args: Record<string, unknown>; by: string; done?: boolean;
   ok?: boolean; error_code?: string | null; ms?: number; summary?: string };
@@ -29,6 +30,12 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
   const [live, setLive] = useState<Live | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showProfile, setShowProfile] = useState(false);
+  // GenieApp only renders in the browser (Root waits for the client-side token), so feature checks are safe here.
+  const [micOk] = useState(canListen);
+  const [ttsOk] = useState(canSpeak);
+  const [speakOn, setSpeakOn] = useState(speakPref.get);
+  const [listening, setListening] = useState(false);
+  const rec = useRef<Recognition | null>(null);
   const nextId = useRef(1);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -76,6 +83,8 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
     return () => ctl.abort();
   }, [activeIds, handleErr]);
 
+  useEffect(() => () => { rec.current?.abort(); stopSpeaking(); }, []);
+
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live]);
 
   function push(m: Omit<Msg, "id">) {
@@ -89,12 +98,37 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
     setPending(isPreview ? r.preview : null);
     push({ role: "genie", text: r.text, kind: r.kind, trace: r.trace, preview: isPreview ? r.preview : null,
            latency: r.latency_ms });
+    if (speakOn) speak(r.text);
     if (r.kind === "placed") refreshOrders();
+  }
+
+  // Speech-to-text only fills the message box; the customer reviews it and presses Send, so a spoken "yes"
+  // reaches the same server-side approval step as a typed one.
+  function toggleMic() {
+    if (listening) { rec.current?.stop(); return; }
+    stopSpeaking(); // don't transcribe Genie's own voice
+    setError(null);
+    const base = input.trim();
+    rec.current = listen(
+      (t) => setInput(base ? `${base} ${t}` : t),
+      (err) => { const m = micErrorMessage(err); if (m) setError(m); },
+      () => { setListening(false); rec.current = null; },
+    );
+    setListening(!!rec.current);
+  }
+
+  function toggleSpeak() {
+    const on = !speakOn;
+    setSpeakOn(on);
+    speakPref.set(on);
+    if (!on) stopSpeaking();
   }
 
   async function send(text: string) {
     const msg = text.trim();
     if (!msg || busy) return;
+    rec.current?.abort();
+    stopSpeaking();
     setInput("");
     setError(null);
     push({ role: "user", text: msg });
@@ -145,6 +179,10 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
           <div className="flex items-center gap-3 text-sm text-gray-600">
             <span>{profile.city} · {profile.diet}{profile.allergens.length ? ` · no ${profile.allergens.join(", ")}` : ""}
               {profile.default_budget_inr ? ` · usual ${inr(profile.default_budget_inr)}` : ""}</span>
+            {ttsOk && (
+              <button className="underline" onClick={toggleSpeak} aria-pressed={speakOn}>
+                {speakOn ? "🔊 Voice replies on" : "🔈 Voice replies off"}</button>
+            )}
             <button className="underline" onClick={() => setShowProfile(true)}>Profile</button>
             <button className="underline" onClick={() => { tokenStore.clear(); onLogout(); }}>Log out</button>
           </div>
@@ -175,6 +213,13 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
           <form className="flex gap-2 border-t p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
             <input className="input flex-1" placeholder="e.g. paneer biryani for two under ₹700" value={input}
               onChange={(e) => setInput(e.target.value)} disabled={busy} aria-label="Message" />
+            {micOk && (
+              <button type="button" onClick={toggleMic} disabled={busy} aria-pressed={listening}
+                aria-label={listening ? "Stop listening" : "Speak"} title={listening ? "Stop listening" : "Speak your message"}
+                className={`rounded-lg border px-3 disabled:opacity-50 ${listening ? "animate-pulse border-red-400 bg-red-50 text-red-700" : ""}`}>
+                {listening ? "● Listening" : "🎤"}
+              </button>
+            )}
             <button className="rounded-lg bg-orange-600 px-4 text-white disabled:opacity-50" disabled={busy || !input.trim()}>
               Send
             </button>
