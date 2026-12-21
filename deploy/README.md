@@ -95,6 +95,7 @@ Re-run the rsync from step 4, then `docker compose ... up -d --build`.
 
 | Symptom | Cause |
 |---|---|
+| `app` keeps restarting; log shows `password authentication failed for user "twiggy"` | `POSTGRES_PASSWORD` changed after the first start (the data volume keeps the old one). Fix: `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec db psql -U twiggy -c "ALTER USER twiggy WITH PASSWORD '$(grep '^POSTGRES_PASSWORD=' deploy/.env.prod \| cut -d= -f2-)';"` then `restart app` |
 | `421 Misdirected Request` from `/mcp` | `DOMAIN` in `.env.prod` doesn't match the hostname you're calling |
 | `403 Invalid Origin` from `/mcp` in a browser | add the site to `WEB_ORIGIN` (comma-separated) |
 | Caddy keeps retrying the certificate | DuckDNS IP not updated yet, or ports 80/443 not open in the security group |

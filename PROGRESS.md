@@ -13,7 +13,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 6: Two-phase checkout
 - [x] Task 7: Order lifecycle
 - [x] Task 8: MCP server at `/mcp`
-- [ ] Task 9: Early EC2 deployment (deploy files done; waiting for the user to provision AWS and DuckDNS)
+- [x] Task 9: Early EC2 deployment (live at https://twiggy-anish.duckdns.org; Gemini CLI/Inspector demo pending on your laptop)
 - [ ] Task 10: Genie agent core
 - [ ] Task 11: Approval state machine
 - [ ] Task 12: Eval harness (M6)
@@ -75,6 +75,13 @@ Plan: [implementation.md](implementation.md)
 - **MCP Inspector not run here:** this machine has no Node. The Inspector and Gemini CLI demos move to Task 9, against the deployed URL. Config snippets go in the README.
 - Tests: `tests/integration/test_mcp_http.py` (18: discovery and schemas, no identity args, 401 for missing/garbage/expired tokens, 421 for a bad Host, 403 for a bad Origin, protected-resource metadata, full flow, cart-edit tools, schema validation, spice forms, legacy protocols). `tests/adversarial/test_mcp_adversarial.py` (30: 9 diet/allergen traps with no DB write, request diet can't relax the profile, shellfish user never offered prawns, aggregate cap, cap persists when omitted, two-step approval above ₹2,000, fake/replayed/concurrent confirmations, cart change, closing after preview, closed restaurant, cross-user confirmation/track/cancel with no disclosure, injected text absent from every tool output for 6 injection restaurants, "pre-approved" can't skip confirmation, unknown IDs). Full suite: 238 passed.
 
+### Task 9
+- Deployed on AWS EC2 t3.small (ap-south-1, Elastic IP 3.111.236.189) with Docker Compose (caddy, app, Postgres 16) at **https://twiggy-anish.duckdns.org**. First image build on the server: 54 s. Seed on the server: identical counts to local (120 / 3000 / 3133, 8 injections flagged).
+- Rotated `JWT_SECRET` and `POSTGRES_PASSWORD` after they appeared in chat. The Postgres volume kept the old password, so the app crash-looped (`password authentication failed`). Fixed with `ALTER USER` (documented below).
+- `scripts/smoke_remote.py --base-url https://twiggy-anish.duckdns.org` → 16/16 passed in 3.9 s.
+- Extra remote checks: 0/15 failures using a fresh token immediately, legacy protocols 2025-03-26/06-18/11-25 work through Caddy (D0010 → `ALLERGEN_CONFLICT`), bad Origin → 403, protected-resource metadata advertises `https://…/mcp`, http → 308 https, HSTS set.
+- Client configs: `docs/mcp-clients.md`.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -97,7 +104,7 @@ Plan: [implementation.md](implementation.md)
 
 ## Blockers needing the user
 
-- **Task 9 (waiting on you):** provision AWS EC2 and DuckDNS by following `deploy/README.md` steps 1–6, then send me the DuckDNS hostname. I'll run `scripts/smoke_remote.py` against it and set up the Gemini CLI demo. Docker isn't available in this sandbox, so the image build is first tested on the server.
+- **Task 9 (waiting on you, small):** run the Gemini CLI or MCP Inspector demo on your laptop using `docs/mcp-clients.md` (this sandbox has no Node), and tell me the client version and result so I can record it.
 
 ## Open questions to raise at the end of Phase A
 
