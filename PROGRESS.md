@@ -18,7 +18,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 11: Approval state machine
 - [ ] Task 12: Eval harness (M6)
 - [x] Task 13: Web app (local; Vercel deploy pending)
-- [ ] Task 14: Hardening and docs
+- [x] Task 14: Hardening and docs (README, ARCHITECTURE.md, CI done; pending: README eval metrics table and intents 5/15 framing in the deferred Task 12 eval step, evals against the deployment and the live walkthrough in the redeploy step)
 
 ### Phase B: Good-to-have
 - [ ] Task 15: Streaming chat
@@ -97,6 +97,15 @@ Plan: [implementation.md](implementation.md)
 - Fixed a test bug: `getByText("Total · ETA 28 min")` matched both the chat preview card and the cart panel; it is now scoped to the chat `section`.
 - Not done here: Vercel deployment (needs your account; done with you later).
 
+### Task 14
+- `README.md`: local setup, env vars table, eval-token curl, MCP client configs (Gemini CLI, Inspector, Python SDK smoke, copied from `docs/mcp-clients.md`), tested clients, tests and CI, eval harness usage, known limitations, and one real eval failure with its fix (intent 22: `/api/genie/chat` HTTP 500 on `httpx2.ReadTimeout`, fixed in 6e08bd2 with two regression tests).
+- `ARCHITECTURE.md`: system, checkout sequence, Genie approval state machine and deployment diagrams (Mermaid), identity/transport, data model, order lifecycle, and the decisions (soft budget vs hard cap, IST hours flag, ETA and city-centre fallback, single-restaurant cart, Postgres on EC2, external-client consent limit, no RAG, one agent, and smaller ones such as search matching and ranking).
+- `.github/workflows/ci.yml`: `backend` job (uv 0.14.0, `uv sync --frozen`, `pytest -q` against a `postgres:16-alpine` service with `TEST_DATABASE_URL`) and `web` job (Node 26, `npm ci`, lint, Playwright chromium, `npx playwright test`, which runs `next build`). Not run on GitHub: no remote exists yet. Checked locally: YAML parses, `uv lock --check --offline` → lockfile consistent.
+- Placeholders left for the deferred Task 12 eval step: the README metrics table (every value `_pending final eval run_`) and the "Intents the dataset can't fulfil literally" section for intents 5 and 15. The earlier 20261221T151843Z / 20261221T171559Z reports are not cited as results (the 6e08bd2 scoring fix invalidates them).
+- Hardening: no extra code change was needed; the checks below all pass.
+- `cd backend && .venv/bin/pytest -q` → 305 passed, 1 skipped (live Gemini test). `cd web && npm run lint` → clean; `npx playwright test` → 3 passed.
+- Pending: evals against the deployment and the live walkthrough on the public URLs (redeploy step; the server runs Tasks 1–9 code only).
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -118,7 +127,11 @@ Plan: [implementation.md](implementation.md)
 - **Genie design:** one bounded loop (≤8 MCP calls, 60 s per turn). The LLM gets the MCP tools minus `place_order` and `preview_order`, plus three terminal pseudo-tools (`ask_user`, `propose_order`, `final_answer`), with function calling forced, so every turn ends in a typed `kind`. `propose_order` runs preview_order server-side and keeps the confirmation_id out of the model's context. Placement happens only when a whole-message affirmative (or the confirm button with the matching `preview_id`) arrives while a preview is pending and `view_cart.version` equals the previewed version; any other message withdraws it. Genie calls /mcp with the caller's own bearer token.
 - **MCP:** SDK `mcp==2.4.0` `MCPServer` mounted at `/` inside FastAPI, so the endpoint is exactly `/mcp`. `streamable_http_app(stateless_http=True, transport_security=…)` allows `PUBLIC_HOST` plus localhost and the `WEB_ORIGIN` and MCP Inspector origins. `JwtVerifier` verifies our HS256 JWT and that the user exists. Every tool returns `{ok, error_code, message, data}`, and failures are `CallToolResult(isError=true)` with the same structured body. Extra tools: `update_cart_item`, `remove_from_cart`, `replace_cart_item`. `track_order` without an ID lists recent orders. `search_restaurants.spice_level` accepts 0–5 or mild/medium/spicy/extra_spicy.
 
+- **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
+
 ## Blockers needing the user
+
+- **Task 14 (pending, deploy step):** redeploy Tasks 10–13 code to EC2, then run the evals against `https://twiggy-anish.duckdns.org` and do the live walkthrough on the public URLs. The README metrics table waits for the deferred Task 12 eval run.
 
 - **Task 12 (Gemini free-tier quota, 2026-12-21 ~23:55 IST):** every model in the fallback list (gemini-3.5-flash-lite, 3.1-flash-lite, 3.5-flash, 3.6-flash) now returns 429 `GenerateRequestsPerDayPerProjectPerModel-FreeTier` (limit 20/day on the flash models), retry in ~12 h 54 min. A full 40-intent run needs about 130 LLM calls. The clean report has to wait for the quota reset (about 13:30 IST) or a key with more quota.
 
