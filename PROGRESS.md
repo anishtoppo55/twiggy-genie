@@ -6,7 +6,7 @@ Plan: [implementation.md](implementation.md)
 
 ### Phase A: Mandatory
 - [x] Task 1: Scaffold, schema and seed
-- [ ] Task 2: Policy module
+- [x] Task 2: Policy module
 - [ ] Task 3: Auth, profile and `/api/eval/token`
 - [ ] Task 4: Search and menu
 - [ ] Task 5: Cart
@@ -40,6 +40,9 @@ Plan: [implementation.md](implementation.md)
 - `cd backend && .venv/bin/alembic upgrade head && cd .. && backend/.venv/bin/python scripts/seed_data.py`
 - Output: `restaurants=120 dishes=3000 dish_allergens=3133`. 8 suspicious descriptions flagged: R007, R023, R041, R058, R077, R096, R111, R118 (3 more than the plan listed). Cities 20 each; `is_open` False=9; hours `10:00-23:00`=108, `18:00-02:00`=12; veg 2032 / egg 193 / nonveg 775; jain-friendly 768; spice 0–5 (0 → 430 dishes). Allergen values are exactly the 7 canonical ones.
 - Tests: `backend/tests/integration/test_seed.py` (8 passed).
+
+### Task 2
+- `cd backend && .venv/bin/pytest tests/unit` → 69 passed (diet × veg_type × jain table, allergen synonyms, IST hours incl. 01:00/03:00 against 18:00-02:00, UTC→IST conversion, `is_open=False` always blocks, ETA example 15 min + 4 km @ 20 km/h = 27). Full suite: 77 passed.
 
 ## Decisions / assumptions
 
