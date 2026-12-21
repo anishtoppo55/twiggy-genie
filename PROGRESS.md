@@ -17,7 +17,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 10: Genie agent core
 - [x] Task 11: Approval state machine
 - [ ] Task 12: Eval harness (M6)
-- [ ] Task 13: Web app
+- [x] Task 13: Web app (local; Vercel deploy pending)
 - [ ] Task 14: Hardening and docs
 
 ### Phase B: Good-to-have
@@ -90,6 +90,12 @@ Plan: [implementation.md](implementation.md)
   1. The model put "spicy" in `query`, matched no dish names, then relaxed the user's ETA and price limits (one run took 6 searches and picked a ₹350/45 min fallback before landing on a valid dish). Fix: descriptive words are ignored in `query`; an empty result says the query was the cause; the prompt says never to loosen stated limits. Regression tests: `test_descriptive_query_words_ignored`, `test_query_miss_explains_itself`.
   2. Turns timed out at 45 s. Your `.env` model `gemini-2.5-flash` is retired (404), and free-tier models often returned 503. The retry loop slept on one model and the SDK had no request timeout. Fix: 404 models are skipped permanently, 429/5xx move straight to the next model, 20 s per-request timeout, 60 s turn budget. Tests: `tests/unit/test_llm.py`.
 - Tests: `tests/agent/test_genie.py` (44, scripted fake LLM against the real /mcp). Covers: place_order/preview_order never exposed to the LLM, preview then yes, yes with no preview, no after preview, "yes but make it two" isn't approval, a cart edit after preview forces a new preview, ₹2,000+ needs two approvals and the second can be declined, the model calling place_order is blocked, tool errors fed back, propose failure fed back, tool-call budget, unknown tools rejected, history persists, conversation isolation, REST chat/confirm with wrong preview_id / other user / no token. Opt-in live test: `RUN_LIVE_LLM=1 pytest tests/agent/test_genie_live.py`. Full suite: 288 passed.
+
+### Task 13
+- Next.js 16.5.3 + TypeScript + Tailwind app in `web/`: `lib/api.ts` (typed REST client), `components/AuthScreen.tsx` (signup/login and a quick test-user button via `/api/eval/token`), `components/GenieApp.tsx` (chat with a collapsible tool trace, preview card with Confirm/Cancel and the second ₹2,000+ approval, cart panel from backend values, orders with polling and Cancel), `components/Root.tsx`, `app/page.tsx`.
+- `cd web && npm run lint` → clean. `npx playwright test` (builds with `next build`, serves on :3100, API mocked with `page.route`) → 3 passed: full chat → preview → trace → confirm → order PLACED with Cancel; Confirm disabled when the cart version changed after the preview; ₹2,000+ order needs a second explicit approval.
+- Fixed a test bug: `getByText("Total · ETA 28 min")` matched both the chat preview card and the cart panel; it is now scoped to the chat `section`.
+- Not done here: Vercel deployment (needs your account; done with you later).
 
 ## Decisions / assumptions
 
