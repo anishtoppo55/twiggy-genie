@@ -13,7 +13,7 @@ the evaluation.
    - Name: `twiggy`
    - AMI: **Ubuntu Server 24.04 LTS**, 64-bit (x86)
    - Type: **t3.micro** (free-tier eligible) or t3.small if your credits allow (more headroom for builds)
-   - Key pair: create one, download the `.pem`
+   - Key pair: create one, download the `.pem` (the commands below assume `~/Downloads/twiggy-key.pem`; run `chmod 400` on it first)
    - Network: allow **SSH from My IP**, **HTTP from anywhere**, **HTTPS from anywhere**
    - Storage: 20 GB gp3
 2. **EC2 → Elastic IPs → Allocate**, then **Associate** it with the instance. Note the IP.
@@ -27,7 +27,7 @@ the evaluation.
 ## 3. Prepare the server
 
 ```bash
-ssh -i twiggy.pem ubuntu@<ELASTIC_IP>
+ssh -i ~/Downloads/twiggy-key.pem ubuntu@<ELASTIC_IP>
 
 # 2 GB swap (t3.micro has 1 GB RAM)
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
@@ -43,7 +43,7 @@ sudo usermod -aG docker ubuntu && exit   # log out so the group change applies
 The public GitHub repo isn't created yet, so copy the working tree from your laptop (run in the repo root):
 
 ```bash
-rsync -az --delete -e "ssh -i twiggy.pem" \
+rsync -az --delete -e "ssh -i ~/Downloads/twiggy-key.pem" \
   --exclude .git --exclude .tools --exclude .kiro --exclude '**/.venv' --exclude .env \
   --exclude 'web/node_modules' --exclude 'web/.next' \
   ./ ubuntu@<ELASTIC_IP>:~/twiggy/
@@ -54,7 +54,7 @@ rsync -az --delete -e "ssh -i twiggy.pem" \
 ## 5. Configure secrets on the server
 
 ```bash
-ssh -i twiggy.pem ubuntu@<ELASTIC_IP>
+ssh -i ~/Downloads/twiggy-key.pem ubuntu@<ELASTIC_IP>
 cd ~/twiggy
 cp deploy/.env.prod.example deploy/.env.prod
 python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_hex(32)); print('POSTGRES_PASSWORD=' + secrets.token_hex(16))"
