@@ -112,7 +112,11 @@ stateDiagram-v2
 
 PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED, one step per `STATUS_STEP_SECONDS` (default 30 s)
 after `placed_at`. Status is derived from the clock and written, one event per transition, whenever an order is
-read, and by an in-process ticker that wakes only while active orders exist. Cancelling is allowed while PLACED or
+read, and by an in-process ticker that wakes only while active orders exist (it sleeps until the next transition is
+due, so changes land on time). Each committed change is published (SQLAlchemy `after_commit`) to an in-process hub
+that wakes the SSE subscribers of `GET /api/orders/{id}/events`; the subscriber re-reads the order and pushes a
+`status` event. The hub is per process, which matches the single uvicorn worker on EC2; more workers would need
+Postgres `LISTEN/NOTIFY`. Cancelling is allowed while PLACED or
 ACCEPTED; later it fails with `NOT_CANCELABLE`. Another user's order is `NOT_FOUND` with no details.
 
 ## Decisions

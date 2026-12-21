@@ -22,7 +22,7 @@ Plan: [implementation.md](implementation.md)
 
 ### Phase B: Good-to-have
 - [x] Task 15: Streaming chat
-- [ ] Task 16: Pushed order tracking
+- [x] Task 16: Pushed order tracking
 - [ ] Task 17: Preference memory
 
 ### Phase C: Bonus
@@ -113,6 +113,15 @@ Plan: [implementation.md](implementation.md)
 - Tests: `tests/agent/test_genie_stream.py` (6: event order incl. start/end pairing, tokens after tools, tokens joined = final text, final trace = tool_end sequence; redacted confirmation on "yes"; "yes but make it two" isn't approval; tool error summary `ALLERGEN_CONFLICT`; 401/404/422 as JSON; internal failure → single error `final`). Full suite: `cd backend && .venv/bin/pytest -q` → 311 passed, 1 skipped. Web: `npm run lint` clean, `npm run build` OK, `npx playwright test` → 4 passed (existing 3 now go through the SSE mock; new test feeds events one at a time and checks the live trace).
 - Deferred to the Task 12 eval step (Gemini quota exhausted): a live-Gemini streamed turn on the dev server, and a check that Caddy passes events through unbuffered on the deployment.
 
+### Task 16
+- `GET /api/orders/{id}/events` (SSE): `snapshot` with the order (same body as `GET /api/orders/{id}`), then `status` on each change, `: ping` every 15 s, stream ends at DELIVERED/CANCELLED. 401/404 (unknown or another user's order, no details) are JSON before the stream starts. `track_order` (service and MCP tool) is unchanged.
+- How it is fed: `advance()` and `cancel_order()` mark the order on the SQLAlchemy session; an `after_commit` listener publishes the IDs to `order_events` (in-process hub, thread-safe via `call_soon_threadsafe`); rollbacks drop the marks. The status ticker now sleeps until the next transition is due (`seconds_to_next_transition`, capped at one step) instead of a fixed `step/2`, so pushes are on time.
+- Demo (dev server, `STATUS_STEP_SECONDS=5`, `ENFORCE_OPEN_HOURS=false` because it was 02:50 IST; eval token → add D0001 → preview → place → `curl -N /api/orders/{id}/events`), nothing else reading the order: `0.0s snapshot PLACED`, `4.7s status ACCEPTED`, `9.7s PREPARING`, `14.7s OUT_FOR_DELIVERY`, `19.7s DELIVERED` (5-entry timeline), then the stream closed.
+- Web: `watchOrder()` in `lib/api.ts` (shares the SSE parser with `streamChat`); `GenieApp` opens one stream per active order instead of polling `/api/orders` every 5 s, and reconnects after 3 s if the connection drops while the order is still active.
+- Tests: `tests/integration/test_order_events.py` (8, real uvicorn): ticker-pushed ACCEPTED within 9 s with no client reads, then a REST cancel pushes CANCELLED and ends the stream, subscriber removed; terminal order → one snapshot and close; snapshot = `GET /api/orders/{id}`; other user / no token / unknown order → JSON 404/401 without order details; publish only after commit, not after rollback; `seconds_to_next_transition`. Full suite: `cd backend && .venv/bin/pytest -q` → 319 passed, 1 skipped. Web: `npm run lint` clean, `npm run build` OK (Playwright webServer), `npx playwright test` → 5 passed (new: timeline updates live from pushed events, keep-alive ignored, Cancel disappears at PREPARING, `/api/orders` fetched once, so no polling).
+- Deferred to the redeploy step: check that Caddy passes `/api/orders/{id}/events` through unbuffered on the deployment. No live Gemini needed for this task.
+- Sandbox note: background processes die between tool calls here, so Postgres is started per command with the gitignored `.tools/pg/run-with-pg.sh <cmd>`.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -135,6 +144,8 @@ Plan: [implementation.md](implementation.md)
 - **MCP:** SDK `mcp==2.4.0` `MCPServer` mounted at `/` inside FastAPI, so the endpoint is exactly `/mcp`. `streamable_http_app(stateless_http=True, transport_security=…)` allows `PUBLIC_HOST` plus localhost and the `WEB_ORIGIN` and MCP Inspector origins. `JwtVerifier` verifies our HS256 JWT and that the user exists. Every tool returns `{ok, error_code, message, data}`, and failures are `CallToolResult(isError=true)` with the same structured body. Extra tools: `update_cart_item`, `remove_from_cart`, `replace_cart_item`. `track_order` without an ID lists recent orders. `search_restaurants.spice_level` accepts 0–5 or mild/medium/spicy/extra_spicy.
 
 - **Streaming (Task 15):** the LLM call itself isn't streamed. Every turn ends in a forced function call (`ask_user`/`propose_order`/`final_answer`), so the reply text only exists once that call arrives; `token` events are word chunks of the final text, sent after the tool events. The live value is the tool trace. If the client disconnects mid-stream the turn still finishes server-side so the conversation state is saved.
+
+- **Pushed tracking (Task 16):** in-process pub/sub fed by SQLAlchemy `after_commit`, so every path that changes an order (ticker, track, cancel via REST or MCP) notifies subscribers only once the change is visible. This relies on the single uvicorn worker used on EC2; several workers would need Postgres `LISTEN/NOTIFY`. Event names: `snapshot` then `status`; the stream closes at a terminal status.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
 

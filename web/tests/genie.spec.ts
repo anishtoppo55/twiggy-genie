@@ -15,7 +15,7 @@ const order = { order_id: "abcd1234-0000", status: "PLACED", restaurant: { name:
   total_inr: 92, eta_minutes: 28, placed_at: new Date().toISOString(), cancelable: true,
   timeline: [{ status: "PLACED", at: new Date().toISOString() }] };
 
-type State = { cart: unknown; orders: unknown[]; confirms: unknown[] };
+type State = { cart: unknown; orders: unknown[]; confirms: unknown[]; listCalls?: number };
 
 async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
   const json = (route: Route, body: unknown, status = 200) =>
@@ -26,7 +26,15 @@ async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
     if (url.pathname === "/api/eval/token") return json(route, { token: "test-token" });
     if (url.pathname === "/api/profile") return json(route, profile);
     if (url.pathname === "/api/cart") return json(route, { ok: true, cart: s.cart });
-    if (url.pathname === "/api/orders" && method === "GET") return json(route, { ok: true, orders: s.orders });
+    if (url.pathname === "/api/orders" && method === "GET") {
+      s.listCalls = (s.listCalls || 0) + 1;
+      return json(route, { ok: true, orders: s.orders });
+    }
+    const watched = url.pathname.match(/^\/api\/orders\/([^/]+)\/events$/);
+    if (watched) {
+      const o = (s.orders as { order_id: string }[]).find((x) => x.order_id === watched[1]);
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: o ? sse("snapshot", o) : "" });
+    }
     if (url.pathname === "/api/genie/chat/stream") {
       const { message } = route.request().postDataJSON();
       const reply = { ok: true, ...(chat(message) as typeof previewReply) };
@@ -181,4 +189,51 @@ test("the live trace shows tool calls and the reply as they stream in", async ({
   await expect(page.getByText("Here's your order from Urban Junction 109.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Confirm order" })).toBeEnabled();
   expect(s.confirms).toHaveLength(0); // streaming never confirms on its own
+});
+
+test("the order timeline updates live from pushed status events", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [order], confirms: [] };
+  await mockApi(page, s, () => previewReply);
+  // The events stream is fed by the test, one pushed event at a time.
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window);
+    const w = window as unknown as { __order: { push: (t: string) => void }; __orderUrls: string[] };
+    w.__orderUrls = [];
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith("/events")) return realFetch(input, init);
+      w.__orderUrls.push(String(input));
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({ start(c) { w.__order = { push: (t) => c.enqueue(enc.encode(t)) }; } });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+  });
+  const pushRaw = (chunk: string) =>
+    page.evaluate((c) => (window as unknown as { __order: { push: (t: string) => void } }).__order.push(c), chunk);
+  const push = (event: string, data: unknown) => pushRaw(sse(event, data));
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Quick test user" }).click();
+  await page.getByRole("button", { name: "Start as test user" }).click();
+  const card = page.getByTestId("order");
+  await expect(card).toContainText("PLACED");
+  await page.waitForFunction(() => (window as unknown as { __order?: unknown }).__order !== undefined);
+  expect(await page.evaluate(() => (window as unknown as { __orderUrls: string[] }).__orderUrls))
+    .toEqual([`${API}/api/orders/abcd1234-0000/events`]);
+
+  const t0 = new Date("2026-12-22T07:00:00Z").toISOString();
+  const t1 = new Date("2026-12-22T07:00:30Z").toISOString();
+  const t2 = new Date("2026-12-22T07:01:00Z").toISOString();
+  await push("snapshot", { ...order, timeline: [{ status: "PLACED", at: t0 }] });
+  await push("status", { ...order, status: "ACCEPTED", timeline: [{ status: "PLACED", at: t0 },
+    { status: "ACCEPTED", at: t1 }] });
+  await expect(card).toContainText("ACCEPTED");
+  await expect(card.locator("ol li")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Cancel order" })).toBeVisible();
+  await pushRaw(": ping\n\n"); // keep-alive comments are ignored
+  await push("status", { ...order, status: "PREPARING", cancelable: false,
+    timeline: [{ status: "PLACED", at: t0 }, { status: "ACCEPTED", at: t1 }, { status: "PREPARING", at: t2 }] });
+  await expect(card).toContainText("PREPARING");
+  await expect(card.locator("ol li")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+  expect(s.listCalls).toBe(1); // no polling: updates arrive on the stream
 });

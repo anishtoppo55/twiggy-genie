@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ALLERGENS, CITIES, DIETS, ApiError, api, inr, streamChat, tokenStore,
+  ALLERGENS, CITIES, DIETS, ApiError, api, inr, streamChat, tokenStore, watchOrder,
   type Cart, type GenieReply, type Order, type Preview, type Profile, type StreamEvent, type TraceEntry,
 } from "@/lib/api";
 
@@ -51,12 +51,30 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
     })();
   }, [handleErr, refreshOrders]);
 
-  // Poll while any order is still moving through its lifecycle.
+  // Pushed tracking: one SSE stream per active order; the server pushes each status change as it happens.
+  // A dropped connection reconnects after a short pause (the reconnect starts with a fresh snapshot).
+  const activeIds = orders.filter((o) => ACTIVE.has(o.status)).map((o) => o.order_id).join(",");
   useEffect(() => {
-    if (!orders.some((o) => ACTIVE.has(o.status))) return;
-    const t = setInterval(refreshOrders, 5000);
-    return () => clearInterval(t);
-  }, [orders, refreshOrders]);
+    if (!activeIds) return;
+    const ctl = new AbortController();
+    const update = (o: Order) => setOrders((xs) => xs.map((x) => (x.order_id === o.order_id ? o : x)));
+    for (const id of activeIds.split(",")) {
+      (async () => {
+        while (!ctl.signal.aborted) {
+          let last: Order | null = null;
+          try {
+            await watchOrder(id, (o) => { last = o; update(o); }, ctl.signal);
+          } catch (e) {
+            if (ctl.signal.aborted) return;
+            if (e instanceof ApiError && (e.status === 401 || e.status === 404)) { handleErr(e); return; }
+          }
+          if (last && !ACTIVE.has((last as Order).status)) return;
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      })();
+    }
+    return () => ctl.abort();
+  }, [activeIds, handleErr]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live]);
 

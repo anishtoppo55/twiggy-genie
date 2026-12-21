@@ -4,16 +4,18 @@ Status is derived from `placed_at` and `STATUS_STEP_SECONDS`:
 PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED (one step per interval).
 The derived status is persisted (with one event per transition) whenever an order is read or the
 background ticker runs, so progress survives restarts. Terminal states never change.
+Every committed status change is published to `order_events`, which feeds the pushed-tracking SSE stream.
 """
 
 import asyncio
+import contextlib
 import logging
 import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import event, func, select
+from sqlalchemy.orm import Session, object_session
 
 from app.config import get_settings
 from app.models import Order, OrderStatusEvent, Restaurant, User
@@ -53,6 +55,7 @@ def advance(order: Order, now: datetime, step_seconds: int | None = None) -> boo
                                              at=at))
     order.status = STATUS_SEQUENCE[target]
     order.updated_at = now
+    _mark_changed(order)
     return True
 
 
@@ -94,6 +97,7 @@ def cancel_order(db: Session, user: User, order_id: str, now: datetime | None = 
     order.status = "CANCELLED"
     order.cancelled_at = now
     order.updated_at = now
+    _mark_changed(order)
     db.flush()
     return order_view(db, order, now) | {"already_cancelled": False}
 
@@ -116,6 +120,17 @@ def advance_active_orders(db: Session, now: datetime | None = None, batch: int =
     changed = sum(1 for o in rows if advance(o, now))
     db.flush()
     return changed
+
+
+def seconds_to_next_transition(db: Session, now: datetime | None = None) -> float | None:
+    """Seconds until the earliest active order is due to move to its next status; None if no order is active."""
+    now = now or datetime.now(UTC)
+    step = get_settings().status_step_seconds
+    rows = db.execute(select(Order.placed_at, Order.status).where(Order.status.in_(ACTIVE_STATUSES))).all()
+    if not rows:
+        return None
+    due = min(placed_at + timedelta(seconds=(STATUS_SEQUENCE.index(status) + 1) * step) for placed_at, status in rows)
+    return max(0.0, (due - now).total_seconds())
 
 
 def active_order_count(db: Session) -> int:
@@ -153,6 +168,79 @@ def order_view(db: Session, order: Order, now: datetime | None = None) -> dict[s
 
 
 # ---------------------------------------------------------------------------
+# Change notifications for pushed tracking (in-process; the app runs one uvicorn worker).
+# ---------------------------------------------------------------------------
+
+_CHANGED_KEY = "twiggy.changed_orders"
+
+
+def _mark_changed(order: Order) -> None:
+    session = object_session(order)
+    if session is not None:
+        session.info.setdefault(_CHANGED_KEY, set()).add(order.id)
+
+
+@event.listens_for(Session, "after_commit")
+def _publish_after_commit(session: Session) -> None:
+    # Published only once the change is committed, so a subscriber re-reading the order sees it.
+    changed = session.info.pop(_CHANGED_KEY, None)
+    if changed:
+        order_events.publish(changed)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _drop_after_rollback(session: Session, _previous_transaction) -> None:
+    session.info.pop(_CHANGED_KEY, None)
+
+
+class OrderSubscription:
+    def __init__(self, hub: "OrderEventHub", order_id: str) -> None:
+        self.hub, self.order_id = hub, order_id
+        self.loop = asyncio.get_running_loop()
+        self.changed = asyncio.Event()
+
+    def close(self) -> None:
+        self.hub._remove(self)
+
+
+class OrderEventHub:
+    """Wakes SSE subscribers of an order when a committed change touches it. Thread-safe publish: the ticker and
+    the sync REST/MCP handlers commit from worker threads."""
+
+    def __init__(self) -> None:
+        self._subs: dict[str, set[OrderSubscription]] = {}
+        self._lock = threading.Lock()
+
+    def subscribe(self, order_id: str) -> OrderSubscription:
+        sub = OrderSubscription(self, order_id)
+        with self._lock:
+            self._subs.setdefault(order_id, set()).add(sub)
+        return sub
+
+    def _remove(self, sub: OrderSubscription) -> None:
+        with self._lock:
+            subs = self._subs.get(sub.order_id)
+            if subs is not None:
+                subs.discard(sub)
+                if not subs:
+                    del self._subs[sub.order_id]
+
+    def subscriber_count(self, order_id: str) -> int:
+        with self._lock:
+            return len(self._subs.get(order_id, ()))
+
+    def publish(self, order_ids) -> None:
+        with self._lock:
+            targets = [sub for oid in order_ids for sub in self._subs.get(oid, ())]
+        for sub in targets:
+            with contextlib.suppress(RuntimeError):  # the subscriber's loop has closed
+                sub.loop.call_soon_threadsafe(sub.changed.set)
+
+
+order_events = OrderEventHub()
+
+
+# ---------------------------------------------------------------------------
 # Background ticker: runs only while active orders exist; sleeps until woken otherwise.
 # ---------------------------------------------------------------------------
 
@@ -178,17 +266,19 @@ class StatusTicker:
         step = get_settings().status_step_seconds
         while True:
             try:
-                def tick() -> int:
+                def tick() -> float | None:
                     with session_scope() as s:
                         advance_active_orders(s)
-                        return active_order_count(s)
+                    with session_scope() as s:
+                        return seconds_to_next_transition(s)
 
-                remaining = await asyncio.to_thread(tick)
+                due_in = await asyncio.to_thread(tick)
             except Exception:  # noqa: BLE001
                 log.exception("status ticker iteration failed")
-                remaining = 1
+                due_in = max(1.0, step / 2)
             self._wake.clear()
-            timeout = max(1.0, step / 2) if remaining else None
+            # Wake right after the next transition is due, so pushed tracking sees it promptly.
+            timeout = None if due_in is None else min(float(step), max(0.2, due_in + 0.05))
             try:
                 await asyncio.wait_for(self._wake.wait(), timeout=timeout)
                 await asyncio.sleep(1.0)  # let the placing transaction commit before the next tick

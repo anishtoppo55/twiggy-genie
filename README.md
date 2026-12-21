@@ -179,6 +179,14 @@ is a one-line description such as `3 restaurants, 9 dishes` or `ALLERGEN_CONFLIC
 unknown-conversation errors are plain JSON (401/422/404) before the stream starts. The web chat uses this
 endpoint to show the live tool trace.
 
+### Order tracking (pushed)
+
+`GET /api/orders/{id}/events` is a Server-Sent Events stream: one `snapshot` event with the order (the same body
+as `GET /api/orders/{id}`), then a `status` event each time the order-status task (or a cancellation) moves it,
+plus a `: ping` comment every 15 s. The stream ends after DELIVERED or CANCELLED. Another user's or an unknown
+order is a plain 404 JSON before the stream starts. It needs the bearer header, so the web app reads it with
+`fetch` instead of `EventSource`. The `track_order` MCP tool is unchanged.
+
 The LLM never gets `place_order` or `preview_order`. An order is placed only when the user says a plain "yes"
 (or clicks Confirm) while a preview is pending and the cart version still matches it. Above ₹2,000 a second
 explicit approval is required.
@@ -186,8 +194,8 @@ explicit approval is required.
 ## Tests
 
 ```bash
-cd backend && uv run pytest -q          # 305 passed, 1 skipped (the opt-in live Gemini test)
-cd web && npm run lint && npx playwright test   # builds the app, 3 browser tests with a mocked API
+cd backend && uv run pytest -q          # 319 passed, 1 skipped (the opt-in live Gemini test)
+cd web && npm run lint && npx playwright test   # builds the app, 5 browser tests with a mocked API
 ```
 
 The backend suite needs Postgres with a `twiggy_test` database (`TEST_DATABASE_URL` overrides the default

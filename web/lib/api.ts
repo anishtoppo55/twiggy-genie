@@ -118,6 +118,50 @@ function checked<T>(res: Response, body: { ok?: boolean; error_code?: string; me
   return body as T;
 }
 
+/** Parses an SSE body into {event, data} objects; keep-alive comments are skipped. */
+async function* sseEvents(body: NonNullable<Response["body"]>): AsyncGenerator<{ event: string; data: unknown }> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buf += value.replace(/\r\n?/g, "\n");
+      let sep: number;
+      while ((sep = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, sep);
+        buf = buf.slice(sep + 2);
+        let event = "message";
+        const data: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (data.length) yield { event, data: JSON.parse(data.join("\n")) };
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** GET /api/orders/{id}/events: calls onOrder with the snapshot and every pushed status change. Resolves when the
+ * server ends the stream (the order reached DELIVERED or CANCELLED, or the connection dropped). */
+export async function watchOrder(orderId: string, onOrder: (o: Order) => void, signal: AbortSignal): Promise<void> {
+  const token = tokenStore.get();
+  const res = await fetch(`${API_BASE}/api/orders/${encodeURIComponent(orderId)}/events`, {
+    headers: { Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    checked(res, await res.json().catch(() => ({})));
+    throw new ApiError(res.status, "HTTP_ERROR", `Request failed (${res.status})`);
+  }
+  for await (const e of sseEvents(res.body)) {
+    if (e.event === "snapshot" || e.event === "status") onOrder(e.data as Order);
+  }
+}
+
 /** POST /api/genie/chat/stream: calls onEvent for each SSE event and resolves with the final reply. */
 export async function streamChat(json: { message: string; conversation_id: string | null },
                                  onEvent: (e: StreamEvent) => void): Promise<GenieReply> {
@@ -132,28 +176,11 @@ export async function streamChat(json: { message: string; conversation_id: strin
     checked(res, await res.json().catch(() => ({})));
     throw new ApiError(res.status, "HTTP_ERROR", `Request failed (${res.status})`);
   }
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = "";
   let final: GenieReply | null = null;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (value) buf += value.replace(/\r\n?/g, "\n");
-    let sep: number;
-    while ((sep = buf.indexOf("\n\n")) >= 0) {
-      const block = buf.slice(0, sep);
-      buf = buf.slice(sep + 2);
-      let event = "message";
-      const data: string[] = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-      }
-      if (!data.length) continue; // keep-alive comment
-      const e = { event, data: JSON.parse(data.join("\n")) } as StreamEvent;
-      if (e.event === "final") final = checked<GenieReply>(res, e.data);
-      onEvent(e);
-    }
-    if (done) break;
+  for await (const raw of sseEvents(res.body)) {
+    const e = raw as StreamEvent;
+    if (e.event === "final") final = checked<GenieReply>(res, e.data);
+    onEvent(e);
   }
   if (!final) throw new ApiError(res.status, "STREAM_ENDED", "The connection closed before Genie finished.");
   return final;
