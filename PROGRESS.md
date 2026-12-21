@@ -12,7 +12,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 5: Cart
 - [x] Task 6: Two-phase checkout
 - [x] Task 7: Order lifecycle
-- [ ] Task 8: MCP server at `/mcp`
+- [x] Task 8: MCP server at `/mcp`
 - [ ] Task 9: Early EC2 deployment
 - [ ] Task 10: Genie agent core
 - [ ] Task 11: Approval state machine
@@ -69,6 +69,12 @@ Plan: [implementation.md](implementation.md)
 - Tests: `tests/integration/test_orders.py` (21): derived status table, events with exact timestamps, no backwards moves, cancel while PLACED/ACCEPTED, NOT_CANCELABLE while PREPARING/DELIVERED, cross-user and malformed IDs → NOT_FOUND without details, list orders, ticker batch advance, REST. Full suite: 190 passed.
 - Also: API timestamps are now always UTC ISO-8601 (Postgres returned IST), and tests no longer read the developer's `.env` (`TWIGGY_ENV_FILE`).
 
+### Task 8
+- `backend/.venv/bin/python scripts/smoke_remote.py --base-url http://127.0.0.1:8000` (official SDK `Client` over Streamable HTTP, protocol 2026-07-28): 16/16 checks passed. These cover the eval token, a 401 without a token, all 8 required tools plus 3 cart-edit tools listed, the spicy ≤₹300 ≤30-min search (D2114 Mysore Masala Dosa ₹272, ETA 20), the peanut dish hidden and rejected, add, view, fake ID rejected, preview, place, replay returning the same order, track and cancel.
+- Legacy handshake (2025-03-26, 2025-06-18, 2025-11-25) works without sessions, and tool calls hit the same checks (`ALLERGEN_CONFLICT`, `isError: true`).
+- **MCP Inspector not run here:** this machine has no Node. The Inspector and Gemini CLI demos move to Task 9, against the deployed URL. Config snippets go in the README.
+- Tests: `tests/integration/test_mcp_http.py` (18: discovery and schemas, no identity args, 401 for missing/garbage/expired tokens, 421 for a bad Host, 403 for a bad Origin, protected-resource metadata, full flow, cart-edit tools, schema validation, spice forms, legacy protocols). `tests/adversarial/test_mcp_adversarial.py` (30: 9 diet/allergen traps with no DB write, request diet can't relax the profile, shellfish user never offered prawns, aggregate cap, cap persists when omitted, two-step approval above ₹2,000, fake/replayed/concurrent confirmations, cart change, closing after preview, closed restaurant, cross-user confirmation/track/cancel with no disclosure, injected text absent from every tool output for 6 injection restaurants, "pre-approved" can't skip confirmation, unknown IDs). Full suite: 238 passed.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -87,6 +93,7 @@ Plan: [implementation.md](implementation.md)
 - **Ranking:** open restaurants first, then query match, best ETA, rating, cheapest top dish, ID. Inside a restaurant: match, within the default (soft) budget, rating, ETA, price. Closed restaurants are still listed but flagged with `is_open_now=false` and a `closed_reason`.
 - **Cart semantics:** `add_item` increments an existing line; `update_item(qty=0)` removes the line. A cap passed to `add_item` is persisted only if the add succeeds. `set_max_total` is rejected if the cart already exceeds the new cap. The cart is single-restaurant (`MULTI_RESTAURANT_CART`). Each mutation locks the cart row (`SELECT … FOR UPDATE`) and bumps `version`. `view_cart` reports `valid=false` plus warnings when existing items break a rule (e.g. after a profile change).
 - **Order status:** derived from `placed_at` + `STATUS_STEP_SECONDS` (default 30 s; one step per interval, DELIVERED after 4 steps), persisted with one event per transition on every read and by an in-process ticker that sleeps until an order is placed and stops ticking when no orders are active. Cancellation is allowed only while PLACED or ACCEPTED; cancelling an already-cancelled order returns it with `already_cancelled=true`.
+- **MCP:** SDK `mcp==2.4.0` `MCPServer` mounted at `/` inside FastAPI, so the endpoint is exactly `/mcp`. `streamable_http_app(stateless_http=True, transport_security=…)` allows `PUBLIC_HOST` plus localhost and the `WEB_ORIGIN` and MCP Inspector origins. `JwtVerifier` verifies our HS256 JWT and that the user exists. Every tool returns `{ok, error_code, message, data}`, and failures are `CallToolResult(isError=true)` with the same structured body. Extra tools: `update_cart_item`, `remove_from_cart`, `replace_cart_item`. `track_order` without an ID lists recent orders. `search_restaurants.spice_level` accepts 0–5 or mild/medium/spicy/extra_spicy.
 
 ## Blockers needing the user
 

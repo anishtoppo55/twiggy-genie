@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     mcp_resource_url: str = "http://localhost:8000/mcp"
     public_host: str = "localhost"
     web_origin: str = "http://localhost:3000"
+    # Extra browser origins allowed to call /mcp (MCP Inspector's default UI ports).
+    mcp_extra_origins: str = "http://localhost:6274,http://127.0.0.1:6274"
 
     # Commerce policy
     enforce_open_hours: bool = True

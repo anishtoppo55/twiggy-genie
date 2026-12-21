@@ -36,19 +36,26 @@ def create_app() -> FastAPI:
         log.warning("JWT_SECRET is shorter than 32 bytes; generate one with "
                     "`python -c \"import secrets; print(secrets.token_hex(32))\"`")
 
+    from app.mcp_server import build_mcp_server, mcp_asgi_app
+
+    mcp = build_mcp_server()
+    mcp_app = mcp_asgi_app(mcp)  # must be built before session_manager is touched
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         from app.services.orders import ticker
 
         task = asyncio.create_task(ticker.run(), name="order-status-ticker")
         try:
-            yield
+            async with mcp.session_manager.run():
+                yield
         finally:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
     app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
+    app.state.mcp = mcp
     app.state.limiter = limiter
 
     @app.exception_handler(PolicyError)
@@ -97,6 +104,8 @@ def create_app() -> FastAPI:
     def healthz() -> dict:
         return {"status": "ok"}
 
+    # Must be last: Mount("/") matches every path. Serves /mcp and the OAuth protected-resource metadata.
+    app.mount("/", mcp_app)
     return app
 
 
