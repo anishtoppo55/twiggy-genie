@@ -59,6 +59,33 @@ def db(seeded_db):
 
 
 @pytest.fixture(scope="session")
+def make_user(seeded_db):
+    """Factory: create a committed user with the given profile; returns (user_id, bearer_token)."""
+    from app.auth import create_access_token
+    from app.db import session_scope
+    from app.services.users import create_user
+
+    def _make(diet="veg", allergens=(), city="Bengaluru", budget=None, lat=None, lng=None, address=None):
+        with session_scope() as s:
+            u = create_user(s, email=None, password_hash=None, city=city, diet=diet, allergens=list(allergens),
+                            default_budget_inr=budget, lat=lat, lng=lng, address=address, is_eval=True)
+            uid = u.id
+        return uid, create_access_token(uid, is_eval=True)
+
+    return _make
+
+
+@pytest.fixture
+def load_user(db):
+    from app.models import User
+
+    def _load(uid):
+        return db.get(User, uid)
+
+    return _load
+
+
+@pytest.fixture(scope="session")
 def app(seeded_db):
     from app.main import create_app
 

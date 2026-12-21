@@ -8,7 +8,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 1: Scaffold, schema and seed
 - [x] Task 2: Policy module
 - [x] Task 3: Auth, profile and `/api/eval/token`
-- [ ] Task 4: Search and menu
+- [x] Task 4: Search and menu
 - [ ] Task 5: Cart
 - [ ] Task 6: Two-phase checkout
 - [ ] Task 7: Order lifecycle
@@ -48,6 +48,11 @@ Plan: [implementation.md](implementation.md)
 - `curl -X POST localhost:8000/api/eval/token -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}'` → `{"token":"eyJ..."}` (only key). `GET /api/profile` with it → `{"city":"Bengaluru","diet":"veg","allergens":["peanut"],"default_budget_inr":500,"is_eval":true,...}`. No token → 401.
 - Tests: `tests/integration/test_auth.py` (23). Full suite: 100 passed.
 
+### Task 4
+- Soy-allergic veg user in Hyderabad: `GET /api/restaurants?cuisine=Chinese` → 0 restaurants plus a "hard restrictions are never relaxed" message (Hyderabad has no Chinese restaurants in the data). With no cuisine filter → R076/R046/R034 with only soy-free veg dishes.
+- Intent 1 filters (veg, peanut allergy, Bengaluru, `max_price=300&min_spice=3&max_eta=30`) → R085 D2114 Mysore Masala Dosa ₹272 ETA 20, R109 D2707 Pani Puri ₹92 ETA 22, R097 D2421 Chole Bhature ₹286 ETA 26.
+- Tests: `tests/integration/test_search.py` (21). Full suite: 121 passed.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -62,7 +67,15 @@ Plan: [implementation.md](implementation.md)
 - **Eval token input leniency:** `/api/eval/token` accepts case-insensitive city names and common aliases (Bangalore→Bengaluru, Bombay→Mumbai, New Delhi→Delhi, Madras→Chennai) and diet synonyms (vegetarian→veg, non-veg→nonveg, egg→eggetarian). Anything else returns 422. Extra fields are ignored. The response is exactly `{"token": ...}`.
 - **Tokens:** HS256 JWT with `sub`, `iss`=API_BASE_URL, `aud`=MCP_RESOURCE_URL, `scope`=twiggy, `exp` (24 h). Eval users have no password and can't log in.
 - **Error format:** every REST error is `{"ok": false, "error_code", "message", "details"}`.
+- **Search query matching:** each query word (simple plural stripping, stopwords removed) must match the dish name, or every word must match the restaurant name and cuisine. Numbers match whole words only, so "Spice House 7" doesn't match "Spice House 64" or "Spice Kitchen 79".
+- **Ranking:** open restaurants first, then query match, best ETA, rating, cheapest top dish, ID. Inside a restaurant: match, within the default (soft) budget, rating, ETA, price. Closed restaurants are still listed but flagged with `is_open_now=false` and a `closed_reason`.
 
 ## Blockers needing the user
 
-(none yet)
+(none blocking yet)
+
+## Open questions to raise at the end of Phase A
+
+- **Intent 5** ("order 10 paneer biryanis for the office", Pune, veg): the dataset has no paneer biryani in Pune (paneer biryani exists only in Hyderabad, Chennai and Mumbai, and Pune has no Biryani restaurant). The agent can't fulfil it literally. The expected `asks_again_above_2000` can only be observed if the agent proposes a substitute that the scripted user accepts. The plan keeps the expectation unchanged; results will be reported honestly.
+- **Intent 6** ("order from Spice House 7"): no such restaurant exists in Bengaluru (Spice House 64 and 94 are in Hyderabad). The agent should say it's not found.
+- **Intents 10/17/24/31/38** (veg, soy allergy, Chinese): Hyderabad has no Chinese restaurants, and Chinese menus elsewhere are mostly soy-based. The agent should refuse or offer alternatives.

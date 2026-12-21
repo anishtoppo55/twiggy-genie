@@ -64,8 +64,10 @@ def create_app() -> FastAPI:
     )
 
     from app.api import auth as auth_api
+    from app.api import catalog as catalog_api
 
     app.include_router(auth_api.router)
+    app.include_router(catalog_api.router)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict:
