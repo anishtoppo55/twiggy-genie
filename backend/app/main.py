@@ -1,6 +1,10 @@
 """ASGI entry point: REST API + MCP server (mounted at /mcp) in one FastAPI app."""
 
+import asyncio
+import contextlib
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -31,7 +35,20 @@ def create_app() -> FastAPI:
     if len(settings.jwt_secret.encode()) < 32:
         log.warning("JWT_SECRET is shorter than 32 bytes; generate one with "
                     "`python -c \"import secrets; print(secrets.token_hex(32))\"`")
-    app = FastAPI(title="Twiggy Commerce API", version="0.1.0")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        from app.services.orders import ticker
+
+        task = asyncio.create_task(ticker.run(), name="order-status-ticker")
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
     app.state.limiter = limiter
 
     @app.exception_handler(PolicyError)

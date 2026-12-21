@@ -20,7 +20,7 @@ from app.config import get_settings
 from app.models import Cart, Order, OrderConfirmation, OrderItem, OrderStatusEvent, User
 from app.policy import ErrorCode, PolicyError, requires_high_value
 from app.services import cart as cart_svc
-from app.services.orders import order_view
+from app.services.orders import iso, order_view, ticker
 
 
 def _hash_token(token: str) -> str:
@@ -72,7 +72,7 @@ def preview_order(db: Session, user: User, max_total_inr: int | None = None,
     p = user.profile
     return {
         "confirmation_id": token,
-        "expires_at": expires_at.isoformat(),
+        "expires_at": iso(expires_at),
         "expires_in_seconds": settings.confirmation_ttl_seconds,
         "cart_version": cart.version,
         "restaurant": view["restaurant"],
@@ -124,7 +124,7 @@ def place_order(db: Session, user: User, confirmation_id: str, approve_high_valu
     if now >= conf.expires_at:
         raise PolicyError(ErrorCode.CONFIRMATION_EXPIRED,
                           "This confirmation has expired. Call preview_order again and re-confirm with the user.",
-                          {"expired_at": conf.expires_at.isoformat()})
+                          {"expired_at": iso(conf.expires_at)})
 
     cart = cart_svc.get_cart(db, user, lock=True)
     if cart.id != conf.cart_id or cart.version != conf.cart_version or not cart.items \
@@ -164,4 +164,5 @@ def place_order(db: Session, user: User, confirmation_id: str, approve_high_valu
     conf.order_id = order.id
     cart_svc.clear_cart(db, user)
     db.flush()
+    ticker.notify()
     return order_view(db, order, now) | {"idempotent_replay": False}

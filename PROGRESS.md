@@ -11,7 +11,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 4: Search and menu
 - [x] Task 5: Cart
 - [x] Task 6: Two-phase checkout
-- [ ] Task 7: Order lifecycle
+- [x] Task 7: Order lifecycle
 - [ ] Task 8: MCP server at `/mcp`
 - [ ] Task 9: Early EC2 deployment
 - [ ] Task 10: Genie agent core
@@ -63,6 +63,12 @@ Plan: [implementation.md](implementation.md)
 - **Bug found and fixed during the demo:** FastAPI 0.168 runs the teardown of `yield` dependencies after the response is sent (scope "request"), so `/api/eval/token` returned the token before the new user was committed. A client using the token immediately could get 401 (seen as about 1 in 4 on the dev server). This would have broken the hidden tests. Fix: `Depends(get_db, scope="function")`. Regression tests: `test_db_dependency_commits_before_response` and `test_fresh_token_usable_immediately_over_real_http` (real uvicorn). Both fail without the fix. After the fix, 0/20 immediate-use failures on the dev server.
 - Tests: `tests/integration/test_checkout.py` (21): missing/fabricated/expired/other-user/changed-cart/price-changed/consumed IDs, closing after preview, allergy added after preview, high value with and without the flag, exactly ₹2,000, 4 concurrent placements produce 1 order, address comes only from the profile, REST flow. Full suite: 169 passed.
 
+### Task 7
+- Dev server with `STATUS_STEP_SECONDS=5`: placed order polled every 5 s with `GET /api/orders/{id}` → PLACED (cancelable) → ACCEPTED (cancelable) → PREPARING → OUT_FOR_DELIVERY → DELIVERED (5 events), then stays DELIVERED. Cancel after delivery → `NOT_CANCELABLE`. Cancel a fresh order → CANCELLED.
+- Background ticker: an order nobody read was PREPARING in the DB 13 s after placement (3 events).
+- Tests: `tests/integration/test_orders.py` (21): derived status table, events with exact timestamps, no backwards moves, cancel while PLACED/ACCEPTED, NOT_CANCELABLE while PREPARING/DELIVERED, cross-user and malformed IDs → NOT_FOUND without details, list orders, ticker batch advance, REST. Full suite: 190 passed.
+- Also: API timestamps are now always UTC ISO-8601 (Postgres returned IST), and tests no longer read the developer's `.env` (`TWIGGY_ENV_FILE`).
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -80,6 +86,7 @@ Plan: [implementation.md](implementation.md)
 - **Search query matching:** each query word (simple plural stripping, stopwords removed) must match the dish name, or every word must match the restaurant name and cuisine. Numbers match whole words only, so "Spice House 7" doesn't match "Spice House 64" or "Spice Kitchen 79".
 - **Ranking:** open restaurants first, then query match, best ETA, rating, cheapest top dish, ID. Inside a restaurant: match, within the default (soft) budget, rating, ETA, price. Closed restaurants are still listed but flagged with `is_open_now=false` and a `closed_reason`.
 - **Cart semantics:** `add_item` increments an existing line; `update_item(qty=0)` removes the line. A cap passed to `add_item` is persisted only if the add succeeds. `set_max_total` is rejected if the cart already exceeds the new cap. The cart is single-restaurant (`MULTI_RESTAURANT_CART`). Each mutation locks the cart row (`SELECT … FOR UPDATE`) and bumps `version`. `view_cart` reports `valid=false` plus warnings when existing items break a rule (e.g. after a profile change).
+- **Order status:** derived from `placed_at` + `STATUS_STEP_SECONDS` (default 30 s; one step per interval, DELIVERED after 4 steps), persisted with one event per transition on every read and by an in-process ticker that sleeps until an order is placed and stops ticking when no orders are active. Cancellation is allowed only while PLACED or ACCEPTED; cancelling an already-cancelled order returns it with `already_cancelled=true`.
 
 ## Blockers needing the user
 

@@ -7,11 +7,16 @@ TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://twiggy@127.0.0.1:5433/twiggy_test"
 )
 # Must be set before any app module reads settings.
+os.environ["TWIGGY_ENV_FILE"] = "/nonexistent/.env"
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
-os.environ.setdefault("JWT_SECRET", "test-secret-0123456789abcdef0123456789abcdef")
-os.environ.setdefault("ENFORCE_OPEN_HOURS", "false")
-os.environ.setdefault("GEMINI_API_KEY", "")
-os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
+os.environ["JWT_SECRET"] = "test-secret-0123456789abcdef0123456789abcdef"
+os.environ["ENFORCE_OPEN_HOURS"] = "false"
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["STATUS_STEP_SECONDS"] = "30"
+os.environ["CONFIRMATION_TTL_SECONDS"] = "300"
+for _k in ("API_BASE_URL", "MCP_RESOURCE_URL", "PUBLIC_HOST", "WEB_ORIGIN", "MCP_URL", "GEMINI_MODEL"):
+    os.environ.pop(_k, None)
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402

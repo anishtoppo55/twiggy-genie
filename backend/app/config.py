@@ -1,16 +1,19 @@
 """Application settings, loaded from environment variables or a `.env` file."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# Tests set TWIGGY_ENV_FILE to a non-existent path so a developer's .env can't leak into them.
+_ENV_FILES = (os.environ["TWIGGY_ENV_FILE"],) if "TWIGGY_ENV_FILE" in os.environ else (str(REPO_ROOT / ".env"), ".env")
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(str(REPO_ROOT / ".env"), ".env"),
+        env_file=_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
     )
