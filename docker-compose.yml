@@ -1,0 +1,20 @@
+# Local development database. Usage: docker compose up -d db
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_DB: twiggy
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - twiggy_pg:/var/lib/postgresql/data
+      - ./scripts/create_test_db.sql:/docker-entrypoint-initdb.d/01_test_db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  twiggy_pg:

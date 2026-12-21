@@ -1,0 +1,57 @@
+"""Shared fixtures. Tests run against a dedicated Postgres database (TEST_DATABASE_URL)."""
+
+import os
+from pathlib import Path
+
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+psycopg://twiggy@127.0.0.1:5433/twiggy_test"
+)
+# Must be set before any app module reads settings.
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ.setdefault("JWT_SECRET", "test-secret-0123456789abcdef0123456789abcdef")
+os.environ.setdefault("ENFORCE_OPEN_HOURS", "false")
+os.environ.setdefault("GEMINI_API_KEY", "")
+
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def _reset_schema() -> None:
+    engine = create_engine(TEST_DATABASE_URL)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = TEST_DATABASE_URL
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture(scope="session")
+def seeded_db():
+    """Fresh schema + seeded catalogue, once per test session."""
+    from app.db import session_scope
+    from app.seed import seed
+
+    _reset_schema()
+    with session_scope() as session:
+        report = seed(session)
+    return report
+
+
+@pytest.fixture
+def db(seeded_db):
+    from app.db import get_sessionmaker
+
+    session = get_sessionmaker()()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()

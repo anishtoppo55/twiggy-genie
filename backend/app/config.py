@@ -1,0 +1,54 @@
+"""Application settings, loaded from environment variables or a `.env` file."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(str(REPO_ROOT / ".env"), ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Database
+    database_url: str = "postgresql+psycopg://twiggy@127.0.0.1:5433/twiggy"
+
+    # Auth
+    jwt_secret: str = "dev-only-change-me-0123456789abcdef0123456789abcdef"
+    jwt_algorithm: str = "HS256"
+    user_token_ttl_hours: int = 24
+    eval_token_ttl_hours: int = 24
+
+    # Public URLs / hosts
+    api_base_url: str = "http://localhost:8000"
+    mcp_resource_url: str = "http://localhost:8000/mcp"
+    public_host: str = "localhost"
+    web_origin: str = "http://localhost:3000"
+
+    # Commerce policy
+    enforce_open_hours: bool = True
+    confirmation_ttl_seconds: int = 300
+    status_step_seconds: int = 30
+    high_value_threshold_inr: int = 2000
+    rider_speed_kmh: float = 20.0
+
+    # Rate limits (slowapi syntax)
+    eval_token_rate_limit: str = "120/minute"
+    auth_rate_limit: str = "30/minute"
+
+    # Agent / LLM
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    mcp_url: str = "http://127.0.0.1:8000/mcp"
+    agent_max_tool_calls: int = 8
+    agent_turn_timeout_seconds: float = 45.0
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

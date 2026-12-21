@@ -1,0 +1,35 @@
+[project]
+name = "twiggy-backend"
+version = "0.1.0"
+description = "Twiggy Commerce API, MCP server and Genie agent"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic==1.20.1",
+    "argon2-cffi==25.1.0",
+    "fastapi==0.168.3",
+    "google-genai==3.12.0",
+    "httpx==0.29.0",
+    "mcp==2.4.0",
+    "psycopg[binary]==3.3.10",
+    "pydantic-settings==2.16.4",
+    "pyjwt==2.15.1",
+    "slowapi==0.1.10",
+    "sqlalchemy==2.1.10",
+    "uvicorn[standard]==0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+pythonpath = [".", ".."]
