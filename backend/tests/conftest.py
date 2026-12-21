@@ -15,6 +15,10 @@ os.environ["GEMINI_API_KEY"] = ""
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["STATUS_STEP_SECONDS"] = "30"
 os.environ["CONFIRMATION_TTL_SECONDS"] = "300"
+# Time/weather ranking off by default so results don't depend on the wall clock or the network;
+# tests/integration/test_suggestions.py passes an explicit context.
+os.environ["SUGGESTIONS_ENABLED"] = "false"
+os.environ["WEATHER_ENABLED"] = "false"
 for _k in ("API_BASE_URL", "MCP_RESOURCE_URL", "PUBLIC_HOST", "WEB_ORIGIN", "MCP_URL", "GEMINI_MODEL"):
     os.environ.pop(_k, None)
 

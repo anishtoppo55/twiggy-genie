@@ -19,12 +19,14 @@ from app.policy import (
     allowed_veg_types,
     eta_minutes,
     haversine_km,
+    CITY_CENTRES,
     is_restaurant_open,
     normalize_allergens,
     unverifiable_allergens,
     user_location,
 )
 from app.schemas import Diet
+from app.services.context import SuggestionContext, suggestion_context
 from app.services.preferences import derive_preferences
 from app.services.users import user_allergens
 
@@ -153,7 +155,8 @@ def _restaurant_view(r: Restaurant, now: datetime, distance_km: float) -> dict[s
     }
 
 
-def search(db: Session, user: User, f: SearchFilters, now: datetime | None = None) -> dict[str, Any]:
+def search(db: Session, user: User, f: SearchFilters, now: datetime | None = None,
+           context: SuggestionContext | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     settings = get_settings()
     from app.schemas import _canon_city  # local import to avoid cycle at module import
@@ -163,6 +166,9 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
     ulat, ulng = user_location(user.profile)
     default_budget = user.profile.default_budget_inr
     prefs = derive_preferences(db, user.id)  # soft ranking signal only; never filters
+    if context is None:  # time of day + weather near the searched city; soft ranking signal only
+        wlat, wlng = (ulat, ulng) if city == user.profile.city else CITY_CENTRES[city]
+        context = suggestion_context(now, wlat, wlng)
 
     stmt = select(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id).where(
         Restaurant.city == city, *_eligibility_conditions(rs)
@@ -199,7 +205,8 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
             continue
         name_l = dish.name.lower()
         score = sum(1 for w in words if re.search(rf"\b{re.escape(w)}", name_l))
-        g["dishes"].append((score, dish, eta, prefs.dish_score(dish) if prefs else 0))
+        g["dishes"].append((score, dish, eta, prefs.dish_score(dish) if prefs else 0,
+                            context.dish_score(dish) if context else 0))
 
     results = []
     for g in groups.values():
@@ -208,15 +215,16 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
         g["dishes"].sort(key=lambda t: (
             -t[0],
             0 if default_budget is None or t[1].price_inr <= default_budget else 1,
-            -t[3], -t[1].rating, t[2], t[1].price_inr, t[1].id,
+            -t[3], -t[4], -t[1].rating, t[2], t[1].price_inr, t[1].id,
         ))
         best_score = g["dishes"][0][0]
         pref_score = (2 * prefs.cuisine_score(g["rest"].cuisine) + g["dishes"][0][3]) if prefs else 0
+        context_score = g["dishes"][0][4]
         best_eta = min(t[2] for t in g["dishes"])
         view = dict(g["view"])
         view["eligible_dish_count"] = len(g["dishes"])
-        view["dishes"] = [_dish_view(d, eta, default_budget) for _, d, eta, _ in g["dishes"][: f.dishes_per_restaurant]]
-        results.append(((not view["is_open_now"], -best_score, -pref_score, best_eta, -g["rest"].rating,
+        view["dishes"] = [_dish_view(d, eta, default_budget) for _, d, eta, *_ in g["dishes"][: f.dishes_per_restaurant]]
+        results.append(((not view["is_open_now"], -best_score, -pref_score, -context_score, best_eta, -g["rest"].rating,
                          view["dishes"][0]["price_inr"], g["rest"].id), view))
     results.sort(key=lambda t: t[0])
     restaurants = [v for _, v in results[: f.limit]]
@@ -228,7 +236,7 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
                    "(price, spice, ETA, cuisine or query).")
         if words:
             without_query = search(db, user, f.model_copy(update={"query": None, "limit": 1,
-                                                                   "dishes_per_restaurant": 1}), now)
+                                                                   "dishes_per_restaurant": 1}), now, context)
             if without_query["restaurant_count"]:
                 message = (f"No dish or restaurant name matches the query {f.query!r}, but other dishes match the "
                            "remaining filters. The query is only for dish or restaurant names; retry without it.")
@@ -246,6 +254,8 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
         "default_budget_inr": default_budget,
         # Derived from past orders; used only to order results, never to include or exclude anything.
         "preferences": prefs.view() if prefs else None,
+        # Time of day and weather; used only to order results, never to include or exclude anything.
+        "suggestion_context": context.view() if context else None,
         "restaurant_count": len(restaurants),
         "restaurants": restaurants,
         "notes": rs.notes,

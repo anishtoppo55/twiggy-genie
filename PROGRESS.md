@@ -28,7 +28,7 @@ Plan: [implementation.md](implementation.md)
 ### Phase C: Bonus
 - [x] Task 18: Hinglish (live run of the 5 Hinglish cases deferred to the Task 12 eval step)
 - [x] Task 19: Voice (real-microphone check in Chrome/Edge deferred to the live walkthrough)
-- [ ] Task 20: Time- and weather-aware suggestions
+- [x] Task 20: Time- and weather-aware suggestions (live Genie wording check deferred to the Task 12 eval step)
 - [ ] Task 21: Group carts
 - [ ] Task 22: MCP elicitation (optional)
 
@@ -142,6 +142,14 @@ Plan: [implementation.md](implementation.md)
 - Tests: 3 new Playwright tests with a fake Web Speech API (`web/tests/genie.spec.ts`): interim then final speech fills the box, nothing is sent before Send, the reply is spoken (`en-IN`); a spoken "haan, order kar do" while a preview is pending goes through the chat stream and `/api/genie/confirm` is never called; no mic/voice buttons without the API. `cd web && npm run lint` → clean; `npm run build` → OK; `npx playwright test` → 8 passed. Backend `cd backend && .venv/bin/pytest -q` (with local Postgres) → 366 passed, 1 skipped.
 - Deferred to the live walkthrough: speaking into a real microphone in Chrome/Edge (headless Chromium has no microphone, and the speech service isn't reachable from this sandbox). Needs HTTPS or localhost, which the deployed site has.
 
+### Task 20
+- New `backend/app/services/context.py`. Time of day in IST picks a slot: breakfast 06–11 (idli, dosa, upma, medu vada, paratha, khichdi), lunch 11–16 (thali, biryani, rice, dal, curry), evening snack 16–19 (pani puri, bhel, dabeli, vada pav, pav bhaji, chaat, kathi roll), dinner 19–23 (biryani, butter chicken, dal makhani, rogan josh, noodles, fried rice, thali), late night 23–06 (roll, biryani, fried rice, noodles, brownie, gulab jamun). Weather comes from Open-Meteo `current=temperature_2m,precipitation,weather_code` (no key) near the profile location, or the searched city's centre: rain (WMO drizzle/rain/shower/thunderstorm codes or ≥0.2 mm) boosts vada pav, pav bhaji, medu vada, manchurian, noodles, chilli paneer, khichdi; hot (≥32 °C) boosts salads, custard, rasmalai, lemon rice, sprouts chaat, bhel; cold (≤18 °C) boosts rogan josh, dal makhani, butter chicken, khichdi, chettinad, gulab jamun.
+- Ranking only: `search` adds a 0–2 context score per dish (time + weather keyword match on the dish name). It sorts after the query match, default budget and preference memory, and before rating/ETA; restaurants use their top dish's score after the preference score. Eligibility (diet, allergens, availability, every filter) is decided in SQL before this and is unchanged. Results gain `suggestion_context` (`local_time_ist`, `time_of_day`, `weather`, `hints`). The MCP tool description and Genie's prompt mention the hints (Genie may mention one for open-ended requests; they never override the customer's request).
+- Weather lookups: coordinates rounded to 1 decimal (~11 km) before leaving the server, 2 s timeout, cached 30 min per cell (failures cached 5 min). Any failure means no weather signal; search still works. Settings `SUGGESTIONS_ENABLED`, `WEATHER_ENABLED`, `OPEN_METEO_URL`, `WEATHER_TIMEOUT_SECONDS`. The test suite turns both off in `conftest.py` so existing results don't depend on the wall clock or the network; the new tests pass an explicit context or fake HTTP.
+- Demo on the dev DB (veg + peanut user, Mumbai, 5 restaurants, 1 dish each): live Open-Meteo returned `mild, 22.0 °C, 0 mm, code 2` (no weather boost). No context → R062 Millet Khichdi, R086 Sprouts Chaat, R044 Veg Dum Biryani, R050 Pani Puri, R110 Paneer Tikka Salad. Live context at 03:16 IST (late night) → R044 Veg Dum Biryani, R092 Veg Hakka Noodles, R116/R020/R068 Veg Dum Biryani. Scripted rain at 17:30 IST → R050 Pav Bhaji, R074/R026/R002/R098 Medu Vada. All results stay veg and peanut-free.
+- Tests: `tests/integration/test_suggestions.py` (27): IST slot boundaries incl. 23:00/01:00/05:59 and UTC input, weather classification, dish scoring ("vada pav" isn't a breakfast "medu vada"), Open-Meteo parsing, coordinate rounding, caching, timeout/bad payload → no weather (cached, no retry), settings switches, profile vs searched-city location, identical eligible sets city-wide with and without context, more evening/rain dishes on top, query and hard filters still win. Full suite `cd backend && .venv/bin/pytest -q` → 393 passed, 1 skipped (live Gemini). No web changes.
+- Deferred to the Task 12 eval step: a live Genie run to see how it words the hints (Gemini quota exhausted). The prompt change is one bullet; the eval cases don't depend on ranking order.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -171,6 +179,7 @@ Plan: [implementation.md](implementation.md)
 
 - **Hinglish (Task 18):** the model handles understanding and replying; approval stays a deterministic whole-message parser, so adding Hinglish words can't make a conditional reply ("haan par…") place an order. The 5 Hinglish cases live in `evals/intents_hinglish.json` and are reported separately from the supplied 40.
 
+- **Time/weather (Task 20):** keyword lists on dish names rather than new catalogue tags, because the dataset has only 46 distinct dish names. Open-Meteo needs no key; only rounded coordinates are sent. The signal sits below the customer's query, budget and past-order preferences, so it only breaks ties among equally relevant results.
 - **Voice (Task 19):** speech-to-text fills the message box and never sends by itself, so a misheard phrase can't reach the approval step without the customer seeing it. Spoken approvals use the same chat path and server-side parser as typed ones. Read-aloud is off by default.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.

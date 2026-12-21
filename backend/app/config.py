@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     high_value_threshold_inr: int = 2000
     rider_speed_kmh: float = 20.0
 
+    # Time- and weather-aware suggestions (soft ranking signal only)
+    suggestions_enabled: bool = True
+    weather_enabled: bool = True
+    open_meteo_url: str = "https://api.open-meteo.com/v1/forecast"
+    weather_timeout_seconds: float = 2.0
+
     # Rate limits (slowapi syntax)
     rate_limit_enabled: bool = True
     eval_token_rate_limit: str = "120/minute"
