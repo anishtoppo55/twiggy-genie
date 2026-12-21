@@ -9,7 +9,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 2: Policy module
 - [x] Task 3: Auth, profile and `/api/eval/token`
 - [x] Task 4: Search and menu
-- [ ] Task 5: Cart
+- [x] Task 5: Cart
 - [ ] Task 6: Two-phase checkout
 - [ ] Task 7: Order lifecycle
 - [ ] Task 8: MCP server at `/mcp`
@@ -53,6 +53,10 @@ Plan: [implementation.md](implementation.md)
 - Intent 1 filters (veg, peanut allergy, Bengaluru, `max_price=300&min_spice=3&max_eta=30`) → R085 D2114 Mysore Masala Dosa ₹272 ETA 20, R109 D2707 Pani Puri ₹92 ETA 22, R097 D2421 Chole Bhature ₹286 ETA 26.
 - Tests: `tests/integration/test_search.py` (21). Full suite: 121 passed.
 
+### Task 5
+- Veg token `POST /api/cart/items {"dish_id":"D0001"}` → cart `[D0001×1]`, total ₹343, ETA 35, version 1. Peanut-allergic token adding D0010 → HTTP 409 `ALLERGEN_CONFLICT` "Lemon Rice (Regular) (D0010) contains peanut".
+- Tests: `tests/integration/test_cart.py` (25): diet/Jain/eggetarian conflicts, allergen conflict leaves cart unchanged, closed restaurant, quantity bounds, single-restaurant rule, aggregate hard cap, atomic swap rollback, per-user carts, profile-change warnings, REST flow. Full suite: 146 passed.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -69,6 +73,7 @@ Plan: [implementation.md](implementation.md)
 - **Error format:** every REST error is `{"ok": false, "error_code", "message", "details"}`.
 - **Search query matching:** each query word (simple plural stripping, stopwords removed) must match the dish name, or every word must match the restaurant name and cuisine. Numbers match whole words only, so "Spice House 7" doesn't match "Spice House 64" or "Spice Kitchen 79".
 - **Ranking:** open restaurants first, then query match, best ETA, rating, cheapest top dish, ID. Inside a restaurant: match, within the default (soft) budget, rating, ETA, price. Closed restaurants are still listed but flagged with `is_open_now=false` and a `closed_reason`.
+- **Cart semantics:** `add_item` increments an existing line; `update_item(qty=0)` removes the line. A cap passed to `add_item` is persisted only if the add succeeds. `set_max_total` is rejected if the cart already exceeds the new cap. The cart is single-restaurant (`MULTI_RESTAURANT_CART`). Each mutation locks the cart row (`SELECT … FOR UPDATE`) and bumps `version`. `view_cart` reports `valid=false` plus warnings when existing items break a rule (e.g. after a profile change).
 
 ## Blockers needing the user
 
