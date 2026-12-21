@@ -23,7 +23,7 @@ Plan: [implementation.md](implementation.md)
 ### Phase B: Good-to-have
 - [x] Task 15: Streaming chat
 - [x] Task 16: Pushed order tracking
-- [ ] Task 17: Preference memory
+- [x] Task 17: Preference memory
 
 ### Phase C: Bonus
 - [ ] Task 18: Hinglish
@@ -122,6 +122,13 @@ Plan: [implementation.md](implementation.md)
 - Deferred to the redeploy step: check that Caddy passes `/api/orders/{id}/events` through unbuffered on the deployment. No live Gemini needed for this task.
 - Sandbox note: background processes die between tool calls here, so Postgres is started per command with the gitignored `.tools/pg/run-with-pg.sh <cmd>`.
 
+### Task 17
+- `app/services/preferences.py`: `derive_preferences(db, user_id)` reads the user's last 20 non-cancelled orders and returns the top 2 cuisines (by order count), the quantity-weighted mean spice level (rounded) and the median unit price, or `None` without history.
+- Ranking only (`services/search.py`): a dish scores +1 if its spice is within ±1 of the preferred level and +1 if its price is within ±30% (min ₹50) of the typical price; a restaurant scores 2 × preferred-cuisine + its top dish's score. Restaurant order is now open, query match, preference score, ETA, rating, price, ID; inside a restaurant: match, default budget, preference score, rating, ETA, price. Preferences are computed after the SQL eligibility filters, so they can't add or remove anything. The search response gains `preferences` (`based_on_orders`, `cuisines`, `spice_level`, `typical_price_inr`, or null); the `search_restaurants` tool description says the boost is soft. `get_menu` is unchanged.
+- Demo (dev DB, new veg + peanut-allergy Bengaluru eval user, `ENFORCE_OPEN_HOURS=false`): before any order, top 3 = R085 South Indian, R025 North Indian, R109 Street Food, `preferences=null`. After ordering D2874 Veg Hakka Noodles (₹272, spice 3, R115 Chinese) twice: top 3 = R067, R019, R115 (all Chinese), `preferences={based_on_orders: 2, cuisines: [Chinese], spice_level: 3, typical_price_inr: 272}`, R115 moved from rank 18 to 3, and the eligible set (restaurant → eligible count and dish IDs) was identical.
+- Tests: `tests/integration/test_preferences.py` (5): no history → `preferences=null`; derived values from real orders; boost reorders results while the eligible set across every Bengaluru cuisine (queried per cuisine so no result hits the 20-restaurant limit) stays identical and veg/peanut rules hold; nonveg history can't bring nonveg, over-price or over-spice dishes into a `diet=veg, max_price=250, max_spice=2` search (same eligible set as a fresh user); cancelled orders are ignored. Full suite: `cd backend && .venv/bin/pytest -q` → 324 passed, 1 skipped. No web code changed, so web lint/build/Playwright weren't rerun (last run at Task 16: lint clean, build OK, 5 passed).
+- No live Gemini needed for this task.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -146,6 +153,8 @@ Plan: [implementation.md](implementation.md)
 - **Streaming (Task 15):** the LLM call itself isn't streamed. Every turn ends in a forced function call (`ask_user`/`propose_order`/`final_answer`), so the reply text only exists once that call arrives; `token` events are word chunks of the final text, sent after the tool events. The live value is the tool trace. If the client disconnects mid-stream the turn still finishes server-side so the conversation state is saved.
 
 - **Pushed tracking (Task 16):** in-process pub/sub fed by SQLAlchemy `after_commit`, so every path that changes an order (ticker, track, cancel via REST or MCP) notifies subscribers only once the change is visible. This relies on the single uvicorn worker used on EC2; several workers would need Postgres `LISTEN/NOTIFY`. Event names: `snapshot` then `status`; the stream closes at a terminal status.
+
+- **Preference memory (Task 17):** derived on each search from past non-cancelled orders (no stored profile, so it can't go stale or be edited by a tool). It ranks after open status and query match but before ETA, so it changes the order users see; it never filters. Eval users start with no orders, so eval rankings are unaffected.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
 

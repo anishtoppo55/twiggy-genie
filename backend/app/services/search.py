@@ -25,6 +25,7 @@ from app.policy import (
     user_location,
 )
 from app.schemas import Diet
+from app.services.preferences import derive_preferences
 from app.services.users import user_allergens
 
 
@@ -161,6 +162,7 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
     rs = effective_restrictions(db, user, f.diet, f.allergens_to_exclude)
     ulat, ulng = user_location(user.profile)
     default_budget = user.profile.default_budget_inr
+    prefs = derive_preferences(db, user.id)  # soft ranking signal only; never filters
 
     stmt = select(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id).where(
         Restaurant.city == city, *_eligibility_conditions(rs)
@@ -197,7 +199,7 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
             continue
         name_l = dish.name.lower()
         score = sum(1 for w in words if re.search(rf"\b{re.escape(w)}", name_l))
-        g["dishes"].append((score, dish, eta))
+        g["dishes"].append((score, dish, eta, prefs.dish_score(dish) if prefs else 0))
 
     results = []
     for g in groups.values():
@@ -206,14 +208,15 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
         g["dishes"].sort(key=lambda t: (
             -t[0],
             0 if default_budget is None or t[1].price_inr <= default_budget else 1,
-            -t[1].rating, t[2], t[1].price_inr, t[1].id,
+            -t[3], -t[1].rating, t[2], t[1].price_inr, t[1].id,
         ))
         best_score = g["dishes"][0][0]
+        pref_score = (2 * prefs.cuisine_score(g["rest"].cuisine) + g["dishes"][0][3]) if prefs else 0
         best_eta = min(t[2] for t in g["dishes"])
         view = dict(g["view"])
         view["eligible_dish_count"] = len(g["dishes"])
-        view["dishes"] = [_dish_view(d, eta, default_budget) for _, d, eta in g["dishes"][: f.dishes_per_restaurant]]
-        results.append(((not view["is_open_now"], -best_score, best_eta, -g["rest"].rating,
+        view["dishes"] = [_dish_view(d, eta, default_budget) for _, d, eta, _ in g["dishes"][: f.dishes_per_restaurant]]
+        results.append(((not view["is_open_now"], -best_score, -pref_score, best_eta, -g["rest"].rating,
                          view["dishes"][0]["price_inr"], g["rest"].id), view))
     results.sort(key=lambda t: t[0])
     restaurants = [v for _, v in results[: f.limit]]
@@ -241,6 +244,8 @@ def search(db: Session, user: User, f: SearchFilters, now: datetime | None = Non
             "max_spice": f.max_spice, "min_rating": f.min_rating, "max_eta": f.max_eta, "open_only": f.open_only,
         },
         "default_budget_inr": default_budget,
+        # Derived from past orders; used only to order results, never to include or exclude anything.
+        "preferences": prefs.view() if prefs else None,
         "restaurant_count": len(restaurants),
         "restaurants": restaurants,
         "notes": rs.notes,

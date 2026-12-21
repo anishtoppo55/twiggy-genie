@@ -158,7 +158,9 @@ def build_mcp_server() -> MCPServer:
     ) -> ToolResult:
         """Find restaurants and eligible dishes. Diet and allergen restrictions from the user's profile are
         always applied. Results include dish IDs, prices (INR), allergens, spice level and delivery ETA.
-        Closed restaurants are flagged with is_open_now=false and can't take orders."""
+        Closed restaurants are flagged with is_open_now=false and can't take orders. Ranking gets a soft boost
+        from the cuisine, spice and price of the user's past orders (shown in `preferences`); it never changes
+        which dishes are eligible."""
         lo, hi = min_spice, max_spice
         if isinstance(spice_level, int):
             lo = hi = spice_level
