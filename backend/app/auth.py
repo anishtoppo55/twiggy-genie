@@ -79,6 +79,11 @@ def decode_access_token(token: str) -> dict[str, Any]:
 
 _bearer = HTTPBearer(auto_error=False)
 
+# scope="function": commit/rollback runs BEFORE the response is sent. With the default ("request")
+# scope the commit would happen after the client already has the response, so a client that uses a
+# freshly issued token immediately could race the commit and get a 401.
+DbSession = Annotated[Session, Depends(get_db, scope="function")]
+
 
 def _unauthorized(detail: str = "Invalid or missing bearer token") -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
@@ -88,7 +93,7 @@ def _unauthorized(detail: str = "Invalid or missing bearer token") -> HTTPExcept
 
 def current_user(
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-    db: Annotated[Session, Depends(get_db)],
+    db: DbSession,
 ) -> User:
     if creds is None or creds.scheme.lower() != "bearer":
         raise _unauthorized()
@@ -103,4 +108,3 @@ def current_user(
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
-DbSession = Annotated[Session, Depends(get_db)]

@@ -28,6 +28,9 @@ def error_body(code: str, message: str, details: dict | None = None) -> dict:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if len(settings.jwt_secret.encode()) < 32:
+        log.warning("JWT_SECRET is shorter than 32 bytes; generate one with "
+                    "`python -c \"import secrets; print(secrets.token_hex(32))\"`")
     app = FastAPI(title="Twiggy Commerce API", version="0.1.0")
     app.state.limiter = limiter
 
@@ -66,10 +69,12 @@ def create_app() -> FastAPI:
     from app.api import auth as auth_api
     from app.api import cart as cart_api
     from app.api import catalog as catalog_api
+    from app.api import orders as orders_api
 
     app.include_router(auth_api.router)
     app.include_router(catalog_api.router)
     app.include_router(cart_api.router)
+    app.include_router(orders_api.router)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict:

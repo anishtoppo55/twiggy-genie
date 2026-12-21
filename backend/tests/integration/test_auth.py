@@ -179,3 +179,23 @@ def test_eval_user_cannot_login_with_password(client):
     # Eval users have no password; login must not succeed with any password.
     assert client.post("/api/auth/login", json={"email": "eval-x@eval.twiggy.local",
                                                 "password": "anything1"}).status_code == 401
+
+
+def test_db_dependency_commits_before_response():
+    """Regression: with FastAPI's default "request" scope, the commit ran after the response was sent,
+    so an evaluator using a fresh token immediately could get a 401 (observed on the dev server)."""
+    import typing
+
+    from app.auth import DbSession
+
+    dep = typing.get_args(DbSession)[1]
+    assert dep.scope == "function"
+
+
+def test_fresh_token_usable_immediately_over_real_http(live_server):
+    import httpx
+
+    with httpx.Client(base_url=live_server) as c:
+        for _ in range(15):
+            t = c.post("/api/eval/token", json={"diet": "veg", "allergens": [], "city": "Pune"}).json()["token"]
+            assert c.get("/api/profile", headers=auth(t)).status_code == 200

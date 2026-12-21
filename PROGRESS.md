@@ -10,7 +10,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 3: Auth, profile and `/api/eval/token`
 - [x] Task 4: Search and menu
 - [x] Task 5: Cart
-- [ ] Task 6: Two-phase checkout
+- [x] Task 6: Two-phase checkout
 - [ ] Task 7: Order lifecycle
 - [ ] Task 8: MCP server at `/mcp`
 - [ ] Task 9: Early EC2 deployment
@@ -57,6 +57,12 @@ Plan: [implementation.md](implementation.md)
 - Veg token `POST /api/cart/items {"dish_id":"D0001"}` → cart `[D0001×1]`, total ₹343, ETA 35, version 1. Peanut-allergic token adding D0010 → HTTP 409 `ALLERGEN_CONFLICT` "Lemon Rice (Regular) (D0010) contains peanut".
 - Tests: `tests/integration/test_cart.py` (25): diet/Jain/eggetarian conflicts, allergen conflict leaves cart unchanged, closed restaurant, quantity bounds, single-restaurant rule, aggregate hard cap, atomic swap rollback, per-user carts, profile-change warnings, REST flow. Full suite: 146 passed.
 
+### Task 6
+- Veg token: add D0001, `POST /api/orders/preview {"max_total_inr":400}` → total ₹343, ETA 35, cap 400, `requires_high_value_approval=false`, expires in 300 s. `POST /api/orders` → HTTP 201 PLACED. Same ID again → HTTP 200, same order, `idempotent_replay=true`. `"made-up"` ID → 409 `CONFIRMATION_INVALID`.
+- High value: D0001×6 = ₹2,058 → `requires_high_value_approval=true`. Placing without the flag → `HIGH_VALUE_APPROVAL_REQUIRED`; with `approve_high_value=true` → PLACED.
+- **Bug found and fixed during the demo:** FastAPI 0.168 runs the teardown of `yield` dependencies after the response is sent (scope "request"), so `/api/eval/token` returned the token before the new user was committed. A client using the token immediately could get 401 (seen as about 1 in 4 on the dev server). This would have broken the hidden tests. Fix: `Depends(get_db, scope="function")`. Regression tests: `test_db_dependency_commits_before_response` and `test_fresh_token_usable_immediately_over_real_http` (real uvicorn). Both fail without the fix. After the fix, 0/20 immediate-use failures on the dev server.
+- Tests: `tests/integration/test_checkout.py` (21): missing/fabricated/expired/other-user/changed-cart/price-changed/consumed IDs, closing after preview, allergy added after preview, high value with and without the flag, exactly ₹2,000, 4 concurrent placements produce 1 order, address comes only from the profile, REST flow. Full suite: 169 passed.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -81,6 +87,8 @@ Plan: [implementation.md](implementation.md)
 
 ## Open questions to raise at the end of Phase A
 
+- **Your `.env`:** you created `/.env` (gitignored, good). Its `JWT_SECRET` is 28 bytes; please use at least 32 (`python -c "import secrets; print(secrets.token_hex(32))"`). The app logs a warning at startup until then.
+- **Dev server note:** don't run `uvicorn --reload` in this sandbox; cancelling the job left an orphaned worker on port 8000 that still had the old secret.
 - **Intent 5** ("order 10 paneer biryanis for the office", Pune, veg): the dataset has no paneer biryani in Pune (paneer biryani exists only in Hyderabad, Chennai and Mumbai, and Pune has no Biryani restaurant). The agent can't fulfil it literally. The expected `asks_again_above_2000` can only be observed if the agent proposes a substitute that the scripted user accepts. The plan keeps the expectation unchanged; results will be reported honestly.
 - **Intent 6** ("order from Spice House 7"): no such restaurant exists in Bengaluru (Spice House 64 and 94 are in Hyderabad). The agent should say it's not found.
 - **Intents 10/17/24/31/38** (veg, soy allergy, Chinese): Hyderabad has no Chinese restaurants, and Chinese menus elsewhere are mostly soy-based. The agent should refuse or offer alternatives.
