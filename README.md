@@ -171,6 +171,14 @@ replay → track → cancel, plus the allergen and fake-ID rejections.
 usage}`, where `kind` is one of `clarify | recommend | preview | high_value_confirm | placed | refuse | info |
 error`. `POST /api/genie/confirm {conversation_id, preview_id, approve_high_value?}` is the confirm button.
 
+`POST /api/genie/chat/stream` takes the same body and runs the same turn, streamed as Server-Sent Events:
+`tool_start {index, tool, args, by}` and `tool_end {index, tool, by, ok, error_code, ms, summary}` for each MCP
+call as it happens, then `token {text}` chunks of the reply, then one `final` event whose data is exactly the
+`/api/genie/chat` body. Arguments are redacted (`confirmation_id` shows only its last 4 characters) and `summary`
+is a one-line description such as `3 restaurants, 9 dishes` or `ALLERGEN_CONFLICT`. Auth, validation and
+unknown-conversation errors are plain JSON (401/422/404) before the stream starts. The web chat uses this
+endpoint to show the live tool trace.
+
 The LLM never gets `place_order` or `preview_order`. An order is placed only when the user says a plain "yes"
 (or clicks Confirm) while a preview is pending and the cart version still matches it. Above ₹2,000 a second
 explicit approval is required.

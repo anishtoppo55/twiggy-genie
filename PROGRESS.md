@@ -21,7 +21,7 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 14: Hardening and docs (README, ARCHITECTURE.md, CI done; pending: README eval metrics table and intents 5/15 framing in the deferred Task 12 eval step, evals against the deployment and the live walkthrough in the redeploy step)
 
 ### Phase B: Good-to-have
-- [ ] Task 15: Streaming chat
+- [x] Task 15: Streaming chat
 - [ ] Task 16: Pushed order tracking
 - [ ] Task 17: Preference memory
 
@@ -106,6 +106,13 @@ Plan: [implementation.md](implementation.md)
 - `cd backend && .venv/bin/pytest -q` → 305 passed, 1 skipped (live Gemini test). `cd web && npm run lint` → clean; `npx playwright test` → 3 passed.
 - Pending: evals against the deployment and the live walkthrough on the public URLs (redeploy step; the server runs Tasks 1–9 code only).
 
+### Task 15
+- `POST /api/genie/chat/stream` (SSE, `text/event-stream`): `tool_start {index, tool, args, by}` then `tool_end {index, tool, by, ok, error_code, ms, summary}` for each MCP call as it runs, then `token {text}` chunks of the reply, then one `final` with exactly the `/api/genie/chat` body. Same `Genie.chat` turn and approval state machine; the stream only adds an `on_event` hook on the MCP session. 401/422/404 (someone else's conversation) are JSON before the stream starts; an unexpected failure mid-turn ends with `final {ok:false, kind:"error"}` and no internal detail.
+- Demo (scripted FakeLLM over the real `/mcp`, `tests/agent/test_genie_stream.py`): "spicy under 300 in 30 min" streams search_restaurants → `N restaurants, M dishes`, add_to_cart → `cart: 1 items, ₹…`, preview_order (by genie) → `preview ₹…, ETA … min`, view_cart (system), then tokens, then `final kind=preview`; the raw stream never contains `confirmation_id`. "yes" streams view_cart, place_order with `confirmation_id` shown as `…` + last 4 only (the full secret is absent from the stream), view_cart, `final kind=placed`.
+- Web: `streamChat()` in `lib/api.ts` (fetch + `TextDecoderStream`; EventSource can't send the bearer header) and a `LiveTrace` bubble in `GenieApp.tsx` that lists each tool as `… tool`, then `✓/✗ tool → summary  ms`, and the reply text as tokens arrive; system calls are hidden as in the final trace. Confirm/Cancel still use `/api/genie/confirm`.
+- Tests: `tests/agent/test_genie_stream.py` (6: event order incl. start/end pairing, tokens after tools, tokens joined = final text, final trace = tool_end sequence; redacted confirmation on "yes"; "yes but make it two" isn't approval; tool error summary `ALLERGEN_CONFLICT`; 401/404/422 as JSON; internal failure → single error `final`). Full suite: `cd backend && .venv/bin/pytest -q` → 311 passed, 1 skipped. Web: `npm run lint` clean, `npm run build` OK, `npx playwright test` → 4 passed (existing 3 now go through the SSE mock; new test feeds events one at a time and checks the live trace).
+- Deferred to the Task 12 eval step (Gemini quota exhausted): a live-Gemini streamed turn on the dev server, and a check that Caddy passes events through unbuffered on the deployment.
+
 ## Decisions / assumptions
 
 - **Database:** Postgres 16 container on the EC2 machine instead of Neon. Neon's free plan pauses after 5 minutes idle and caps compute at 100 CU-hours/month. `DATABASE_URL` stays configurable.
@@ -126,6 +133,8 @@ Plan: [implementation.md](implementation.md)
 - **Order status:** derived from `placed_at` + `STATUS_STEP_SECONDS` (default 30 s; one step per interval, DELIVERED after 4 steps), persisted with one event per transition on every read and by an in-process ticker that sleeps until an order is placed and stops ticking when no orders are active. Cancellation is allowed only while PLACED or ACCEPTED; cancelling an already-cancelled order returns it with `already_cancelled=true`.
 - **Genie design:** one bounded loop (≤8 MCP calls, 60 s per turn). The LLM gets the MCP tools minus `place_order` and `preview_order`, plus three terminal pseudo-tools (`ask_user`, `propose_order`, `final_answer`), with function calling forced, so every turn ends in a typed `kind`. `propose_order` runs preview_order server-side and keeps the confirmation_id out of the model's context. Placement happens only when a whole-message affirmative (or the confirm button with the matching `preview_id`) arrives while a preview is pending and `view_cart.version` equals the previewed version; any other message withdraws it. Genie calls /mcp with the caller's own bearer token.
 - **MCP:** SDK `mcp==2.4.0` `MCPServer` mounted at `/` inside FastAPI, so the endpoint is exactly `/mcp`. `streamable_http_app(stateless_http=True, transport_security=…)` allows `PUBLIC_HOST` plus localhost and the `WEB_ORIGIN` and MCP Inspector origins. `JwtVerifier` verifies our HS256 JWT and that the user exists. Every tool returns `{ok, error_code, message, data}`, and failures are `CallToolResult(isError=true)` with the same structured body. Extra tools: `update_cart_item`, `remove_from_cart`, `replace_cart_item`. `track_order` without an ID lists recent orders. `search_restaurants.spice_level` accepts 0–5 or mild/medium/spicy/extra_spicy.
+
+- **Streaming (Task 15):** the LLM call itself isn't streamed. Every turn ends in a forced function call (`ask_user`/`propose_order`/`final_answer`), so the reply text only exists once that call arrives; `token` events are word chunks of the final text, sent after the tool events. The live value is the tool trace. If the client disconnects mid-stream the turn still finishes server-side so the conversation state is saved.
 
 - **CI:** GitHub Actions runs the backend suite against a Postgres 16 service container (trust auth, database `twiggy_test`) and the web lint + Playwright build/tests. The fake LLM keeps CI free of Gemini calls and secrets.
 

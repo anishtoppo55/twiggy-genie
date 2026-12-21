@@ -27,9 +27,10 @@ async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
     if (url.pathname === "/api/profile") return json(route, profile);
     if (url.pathname === "/api/cart") return json(route, { ok: true, cart: s.cart });
     if (url.pathname === "/api/orders" && method === "GET") return json(route, { ok: true, orders: s.orders });
-    if (url.pathname === "/api/genie/chat") {
+    if (url.pathname === "/api/genie/chat/stream") {
       const { message } = route.request().postDataJSON();
-      return json(route, { ok: true, ...(chat(message) as object) });
+      const reply = { ok: true, ...(chat(message) as typeof previewReply) };
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: toSse(reply) });
     }
     if (url.pathname === "/api/genie/confirm") {
       s.confirms.push(route.request().postDataJSON());
@@ -40,6 +41,19 @@ async function mockApi(page: Page, s: State, chat: (msg: string) => unknown) {
     }
     return json(route, { ok: false, error_code: "NOT_MOCKED", message: url.pathname }, 404);
   });
+}
+
+const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+// The backend's event order: tool_start/tool_end per MCP call, then token chunks, then final.
+function toSse(reply: { text: string; trace?: { tool: string; args: object; ok: boolean; error_code: string | null;
+  by: string; ms: number }[] }) {
+  const tools = (reply.trace || []).flatMap((t, index) => [
+    sse("tool_start", { index, tool: t.tool, args: t.args, by: t.by }),
+    sse("tool_end", { index, tool: t.tool, by: t.by, ok: t.ok, error_code: t.error_code, ms: t.ms,
+      summary: t.ok ? "ok" : t.error_code })]);
+  const tokens = (reply.text.match(/\S+\s*/g) || []).map((text) => sse("token", { text }));
+  return [...tools, ": ping\n\n", ...tokens, sse("final", reply)].join("");
 }
 
 const previewReply = {
@@ -116,4 +130,55 @@ test("above ₹2,000 needs a second explicit approval", async ({ page }) => {
   await page.getByRole("button", { name: "Yes, place ₹3,430 order" }).click();
   await expect(page.getByText("Order placed!")).toBeVisible();
   expect(s.confirms).toHaveLength(2);
+});
+
+test("the live trace shows tool calls and the reply as they stream in", async ({ page }) => {
+  const s: State = { cart: emptyCart, orders: [], confirms: [] };
+  await mockApi(page, s, () => previewReply);
+  // Replace fetch for the stream endpoint with one the test feeds event by event.
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window);
+    const w = window as unknown as { __sse: { push: (t: string) => void; close: () => void } };
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith("/api/genie/chat/stream")) return realFetch(input, init);
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(c) { w.__sse = { push: (t) => c.enqueue(enc.encode(t)), close: () => c.close() }; },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+  });
+  const push = (event: string, data: unknown) =>
+    page.evaluate((chunk) => (window as unknown as { __sse: { push: (t: string) => void } }).__sse.push(chunk),
+      sse(event, data));
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Quick test user" }).click();
+  await page.getByRole("button", { name: "Start as test user" }).click();
+  await page.getByLabel("Message").fill("something spicy");
+  await page.getByRole("button", { name: "Send" }).click();
+
+  const live = page.getByTestId("live-trace");
+  await expect(live).toContainText("Genie is working…");
+  await push("tool_start", { index: 0, tool: "search_restaurants", args: { max_price: 300 }, by: "agent" });
+  await expect(live).toContainText("… search_restaurants");
+  await push("tool_end", { index: 0, tool: "search_restaurants", by: "agent", ok: true, error_code: null, ms: 12,
+    summary: "3 restaurants, 9 dishes" });
+  await expect(live).toContainText("✓ search_restaurants → 3 restaurants, 9 dishes");
+  await push("tool_start", { index: 1, tool: "add_to_cart", args: { dish_id: "D0010" }, by: "agent" });
+  await push("tool_end", { index: 1, tool: "add_to_cart", by: "agent", ok: false, error_code: "ALLERGEN_CONFLICT",
+    ms: 9, summary: "ALLERGEN_CONFLICT" });
+  await expect(live).toContainText("✗ add_to_cart → ALLERGEN_CONFLICT");
+  await push("tool_start", { index: 2, tool: "view_cart", args: {}, by: "system" });
+  await expect(live).not.toContainText("view_cart");
+  await push("token", { text: "Here's your " });
+  await expect(live).toContainText("Here's your");
+  await expect(page.getByLabel("Message")).toBeDisabled();
+
+  await push("final", { ok: true, ...previewReply });
+  await page.evaluate(() => (window as unknown as { __sse: { close: () => void } }).__sse.close());
+  await expect(live).toHaveCount(0);
+  await expect(page.getByText("Here's your order from Urban Junction 109.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm order" })).toBeEnabled();
+  expect(s.confirms).toHaveLength(0); // streaming never confirms on its own
 });

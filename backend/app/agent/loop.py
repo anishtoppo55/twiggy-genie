@@ -18,7 +18,7 @@ from google.genai import types
 
 from app.agent.approval import is_affirmative, is_negative
 from app.agent.llm import LLM, LLMUnavailable, Usage
-from app.agent.mcp_client import MCPSession, open_mcp
+from app.agent.mcp_client import EventSink, MCPSession, open_mcp, redact_args
 from app.agent.prompts import HIDDEN_MCP_TOOLS, PSEUDO_TOOLS, TERMINAL_TOOLS, system_prompt
 from app.db import session_scope
 from app.models import Conversation, User
@@ -93,13 +93,6 @@ def _trim(contents: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return contents[-MAX_HISTORY_CONTENTS:]
 
 
-def _redact_args(args: dict[str, Any]) -> dict[str, Any]:
-    out = dict(args)
-    if "confirmation_id" in out:
-        out["confirmation_id"] = "…" + str(out["confirmation_id"])[-4:]
-    return out
-
-
 def _for_model(body: dict[str, Any]) -> dict[str, Any]:
     """Tool result as handed to the model: drop secrets, bound the size."""
     data = body.get("data")
@@ -126,11 +119,14 @@ class Genie:
 
     # ---- public entry points -------------------------------------------------------------------
 
-    async def chat(self, user_id: str, token: str, message: str, conversation_id: str | None = None) -> TurnResult:
+    async def chat(self, user_id: str, token: str, message: str, conversation_id: str | None = None,
+                   on_event: EventSink | None = None) -> TurnResult:
+        """One customer turn. on_event (optional) receives tool_start/tool_end as each MCP call runs."""
         t0 = time.perf_counter()
         conv_id, state, profile = await asyncio.to_thread(_load_state, user_id, conversation_id)
         usage = Usage()
         async with open_mcp(self.mcp_url, token) as mcp:
+            mcp.on_event = on_event
             try:
                 async with asyncio.timeout(self.turn_timeout):
                     result = await self._chat(conv_id, state, profile, mcp, message.strip(), usage)
@@ -360,4 +356,14 @@ class Genie:
 
 
 def redact_trace(trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{**t, "args": _redact_args(t["args"])} for t in trace]
+    return [{**t, "args": redact_args(t["args"])} for t in trace]
+
+
+def check_conversation(user_id: str, conversation_id: str | None) -> None:
+    """Raise ConversationNotFound unless the conversation exists and belongs to the user (None = new)."""
+    if conversation_id is None:
+        return
+    with session_scope() as s:
+        conv = s.get(Conversation, conversation_id)
+        if conv is None or conv.user_id != user_id:
+            raise ConversationNotFound(conversation_id)

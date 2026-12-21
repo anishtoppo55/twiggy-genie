@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ALLERGENS, CITIES, DIETS, ApiError, api, inr, tokenStore,
-  type Cart, type GenieReply, type Order, type Preview, type Profile, type TraceEntry,
+  ALLERGENS, CITIES, DIETS, ApiError, api, inr, streamChat, tokenStore,
+  type Cart, type GenieReply, type Order, type Preview, type Profile, type StreamEvent, type TraceEntry,
 } from "@/lib/api";
+
+type LiveStep = { index: number; tool: string; args: Record<string, unknown>; by: string; done?: boolean;
+  ok?: boolean; error_code?: string | null; ms?: number; summary?: string };
+type Live = { steps: LiveStep[]; text: string };
 
 type Msg = { id: number; role: "user" | "genie"; text: string; kind?: GenieReply["kind"]; trace?: TraceEntry[];
   preview?: Preview | null; latency?: number };
@@ -22,6 +26,7 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
   const [pending, setPending] = useState<Preview | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState<Live | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showProfile, setShowProfile] = useState(false);
   const nextId = useRef(1);
@@ -53,7 +58,7 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
     return () => clearInterval(t);
   }, [orders, refreshOrders]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs, busy, live]);
 
   function push(m: Omit<Msg, "id">) {
     setMsgs((xs) => [...xs, { ...m, id: nextId.current++ }]);
@@ -77,9 +82,23 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
     push({ role: "user", text: msg });
     setPending(null); // anything typed withdraws the on-screen approval; the server decides what "yes" means
     setBusy(true);
+    setLive({ steps: [], text: "" });
     try {
-      apply(await api<GenieReply>("/api/genie/chat", { method: "POST", json: { message: msg, conversation_id: conv } }));
-    } catch (e) { handleErr(e); } finally { setBusy(false); }
+      apply(await streamChat({ message: msg, conversation_id: conv }, onStreamEvent));
+    } catch (e) { handleErr(e); } finally { setBusy(false); setLive(null); }
+  }
+
+  // Live trace: tool calls appear as they start and are ticked off as they finish; then the reply streams in.
+  function onStreamEvent(e: StreamEvent) {
+    setLive((l) => {
+      if (!l) return l;
+      if (e.event === "tool_start") return { ...l, steps: [...l.steps, { ...e.data }] };
+      if (e.event === "tool_end") {
+        return { ...l, steps: l.steps.map((s) => (s.index === e.data.index ? { ...s, ...e.data, done: true } : s)) };
+      }
+      if (e.event === "token") return { ...l, text: l.text + e.data.text };
+      return l;
+    });
   }
 
   async function confirm(p: Preview) {
@@ -131,7 +150,7 @@ export function GenieApp({ onLogout }: { onLogout: () => void }) {
               <MessageBubble key={m.id} m={m} cart={cart} pending={pending} busy={busy}
                 onConfirm={confirm} onDecline={() => send("no")} />
             ))}
-            {busy && <div className="text-sm text-gray-400">Genie is working…</div>}
+            {busy && live ? <LiveTrace live={live} /> : busy && <div className="text-sm text-gray-400">Genie is working…</div>}
             <div ref={bottom} />
           </div>
           {error && <p role="alert" className="mx-4 mb-2 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p>}
@@ -196,6 +215,27 @@ function MessageBubble({ m, cart, pending, busy, onConfirm, onDecline }: {
               ))}
             </ul>
           </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function LiveTrace({ live }: { live: Live }) {
+  const steps = live.steps.filter((s) => s.by !== "system");
+  return (
+    <div className="flex justify-start" data-testid="live-trace">
+      <div className="max-w-[85%] rounded-2xl bg-gray-100 px-4 py-2 text-sm">
+        {live.text ? <p className="whitespace-pre-wrap">{live.text}</p> : <p className="text-gray-400">Genie is working…</p>}
+        {steps.length > 0 && (
+          <ul className="mt-2 space-y-0.5 font-mono text-xs text-gray-500">
+            {steps.map((s) => (
+              <li key={s.index} className={s.done && !s.ok ? "text-red-600" : ""}>
+                {!s.done ? "…" : s.ok ? "✓" : "✗"} {s.tool}
+                {s.done ? ` → ${s.summary}` : ""}{s.done ? <span className="text-gray-400"> {s.ms}ms</span> : null}
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </div>

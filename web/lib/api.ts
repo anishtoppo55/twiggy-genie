@@ -77,6 +77,13 @@ export type GenieReply = {
   latency_ms: number;
 };
 
+export type StreamEvent =
+  | { event: "tool_start"; data: { index: number; tool: string; args: Record<string, unknown>; by: string } }
+  | { event: "tool_end"; data: { index: number; tool: string; by: string; ok: boolean; error_code: string | null;
+      ms: number; summary: string } }
+  | { event: "token"; data: { text: string } }
+  | { event: "final"; data: GenieReply & { ok: boolean; error_code?: string } };
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -101,10 +108,55 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
   });
   const body = await res.json().catch(() => ({}));
+  return checked<T>(res, body);
+}
+
+function checked<T>(res: Response, body: { ok?: boolean; error_code?: string; message?: string }): T {
   if (!res.ok || body.ok === false) {
     throw new ApiError(res.status, body.error_code || "HTTP_ERROR", body.message || `Request failed (${res.status})`);
   }
   return body as T;
+}
+
+/** POST /api/genie/chat/stream: calls onEvent for each SSE event and resolves with the final reply. */
+export async function streamChat(json: { message: string; conversation_id: string | null },
+                                 onEvent: (e: StreamEvent) => void): Promise<GenieReply> {
+  const token = tokenStore.get();
+  const res = await fetch(`${API_BASE}/api/genie/chat/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream",
+               ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(json),
+  });
+  if (!res.ok || !res.body) {
+    checked(res, await res.json().catch(() => ({})));
+    throw new ApiError(res.status, "HTTP_ERROR", `Request failed (${res.status})`);
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  let final: GenieReply | null = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += value.replace(/\r\n?/g, "\n");
+    let sep: number;
+    while ((sep = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, sep);
+      buf = buf.slice(sep + 2);
+      let event = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (!data.length) continue; // keep-alive comment
+      const e = { event, data: JSON.parse(data.join("\n")) } as StreamEvent;
+      if (e.event === "final") final = checked<GenieReply>(res, e.data);
+      onEvent(e);
+    }
+    if (done) break;
+  }
+  if (!final) throw new ApiError(res.status, "STREAM_ENDED", "The connection closed before Genie finished.");
+  return final;
 }
 
 export const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${n.toLocaleString("en-IN")}`);
