@@ -17,8 +17,8 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 10: Genie agent core
 - [x] Task 11: Approval state machine
 - [x] Task 12: Eval harness (M6) (final run 40/40, report evals/reports/20261222T125852Z)
-- [x] Task 13: Web app (local; Vercel deploy pending)
-- [x] Task 14: Hardening and docs (README, ARCHITECTURE.md, CI done; README eval metrics and intents 5/15 framing filled from the final Task 12 run; pending: evals against the deployment and the live walkthrough in the redeploy step)
+- [x] Task 13: Web app (live at https://twiggy-wine.vercel.app)
+- [x] Task 14: Hardening and docs (README, ARCHITECTURE.md, CI done; README eval metrics and intents 5/15 framing filled from the final Task 12 run; Tasks 10–22 redeployed to EC2, remote smoke 0 failures, live browser walkthrough on the public URLs passed (see Live deployment); full eval run against the deployment not done)
 
 ### Phase B: Good-to-have
 - [x] Task 15: Streaming chat
@@ -218,7 +218,7 @@ Plan: [implementation.md](implementation.md)
 
 ## Blockers needing the user
 
-- **Task 14 (pending, deploy step):** redeploy Tasks 10–13 code to EC2, then run the evals against `https://twiggy-anish.duckdns.org` and do the live walkthrough on the public URLs.
+- **Task 14 (small, on you):** redeploy commit a745f39 (Genie timeout fix) to EC2 with `deploy/README.md` steps 8.1 and 8.3 (rsync + `up -d --build`). The redeploy, Vercel deploy and live walkthrough are done.
 
 - **Task 9 (waiting on you, small):** run the Gemini CLI or MCP Inspector demo on your laptop using `docs/mcp-clients.md` (this sandbox has no Node), and tell me the client version and result so I can record it.
 
