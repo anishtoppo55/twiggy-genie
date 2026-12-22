@@ -45,7 +45,7 @@ The public GitHub repo isn't created yet, so copy the working tree from your lap
 ```bash
 rsync -az --delete -e "ssh -i ~/Downloads/twiggy-key.pem" \
   --exclude .git --exclude .tools --exclude .kiro --exclude '**/.venv' --exclude .env \
-  --exclude 'web/node_modules' --exclude 'web/.next' \
+  --exclude deploy/.env.prod --exclude 'web/node_modules' --exclude 'web/.next' \
   ./ ubuntu@<ELASTIC_IP>:~/twiggy/
 ```
 
@@ -89,7 +89,109 @@ mkdir -p ~/backups
 
 ## Updating
 
-Re-run the rsync from step 4, then `docker compose ... up -d --build`.
+Re-run the rsync from step 4, then `docker compose ... up -d --build`. Keep `--exclude deploy/.env.prod`
+in the rsync: the file exists only on the server, and `--delete` would remove it otherwise.
+
+## 8. Redeploy Tasks 10–22 and deploy the web app (Vercel)
+
+The server runs Tasks 1–9 code. Steps 8.1–8.3 update it; 8.4–8.5 put `web/` on Vercel and allow its origin.
+
+What Tasks 10–22 change on the server:
+- **Migration** `b7c1e2d4a9f0_group_carts` (Task 21: group cart tables). It runs automatically on start
+  (`alembic upgrade head` in `entrypoint.sh`). No re-seed is needed; the seed data didn't change.
+- **Env vars:** `GEMINI_MODEL` must be `gemini-3.5-flash-lite` (`gemini-2.5-flash` returns 404 for new keys).
+  New optional `SUGGESTIONS_ENABLED` and `WEATHER_ENABLED` (Task 20, Open-Meteo, no key) default to `true`
+  and aren't passed by the compose file, so nothing to set. The server needs outbound HTTPS to
+  `api.open-meteo.com` (the default security group allows all outbound traffic).
+
+### 8.1 Copy the new code (laptop, repo root)
+
+```bash
+rsync -az --delete -e "ssh -i ~/Downloads/twiggy-key.pem" \
+  --exclude .git --exclude .tools --exclude .kiro --exclude '**/.venv' --exclude .env \
+  --exclude deploy/.env.prod \
+  --exclude 'web/node_modules' --exclude 'web/.next' --exclude 'web/test-results' \
+  ./ ubuntu@3.111.236.189:~/twiggy/
+```
+
+### 8.2 Set the model and back up the database (server)
+
+```bash
+ssh -i ~/Downloads/twiggy-key.pem ubuntu@3.111.236.189
+cd ~/twiggy
+ls -l deploy/.env.prod     # must still exist; if not, recreate it as in step 5
+
+# Back up before the migration
+mkdir -p ~/backups
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec -T db \
+  pg_dump -U twiggy twiggy | gzip > ~/backups/twiggy-pre-redeploy-$(date +%F).sql.gz
+ls -lh ~/backups
+
+# GEMINI_MODEL=gemini-3.5-flash-lite (replace the line, or add it if missing)
+grep -q '^GEMINI_MODEL=' deploy/.env.prod \
+  && sed -i 's/^GEMINI_MODEL=.*/GEMINI_MODEL=gemini-3.5-flash-lite/' deploy/.env.prod \
+  || echo 'GEMINI_MODEL=gemini-3.5-flash-lite' >> deploy/.env.prod
+grep -E '^(DOMAIN|WEB_ORIGIN|GEMINI_MODEL)=' deploy/.env.prod
+grep -c '^GEMINI_API_KEY=.\+' deploy/.env.prod   # must print 1 (Genie needs the key)
+```
+
+### 8.3 Rebuild and restart (server)
+
+```bash
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+sleep 15
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod ps          # app: healthy
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --tail 30 app
+# The log should show: Running upgrade fd0e9a73739c -> b7c1e2d4a9f0
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec app \
+  sh -c 'cd /srv/backend && alembic current'                                             # b7c1e2d4a9f0 (head)
+curl -s https://twiggy-anish.duckdns.org/healthz; echo                                   # {"status":"ok"}
+```
+
+### 8.4 Deploy `web/` to Vercel (browser)
+
+1. <https://vercel.com/new> → **Import** the project. Without a GitHub repo, use the CLI instead (below).
+2. **Root Directory:** `web`. Framework preset: **Next.js** (build `npm run build`, defaults are fine).
+3. **Environment Variables:** `NEXT_PUBLIC_API_BASE_URL` = `https://twiggy-anish.duckdns.org`
+   (all environments). It is baked in at build time, so set it before the first build; if you change it
+   later, redeploy.
+4. **Deploy**, then note the production URL, e.g. `https://twiggy-genie.vercel.app`.
+
+CLI alternative (laptop, repo root; needs Node 20+):
+
+```bash
+cd web
+npx vercel@latest login
+npx vercel@latest link                   # create a new project; it uses the current folder (web/) as root
+npx vercel@latest env add NEXT_PUBLIC_API_BASE_URL production   # paste https://twiggy-anish.duckdns.org
+npx vercel@latest --prod                 # prints the production URL
+```
+
+### 8.5 Allow the Vercel origin on the server
+
+```bash
+ssh -i ~/Downloads/twiggy-key.pem ubuntu@3.111.236.189
+cd ~/twiggy
+VERCEL_URL=https://twiggy-genie.vercel.app      # your production URL, no trailing slash
+sed -i "s|^WEB_ORIGIN=.*|WEB_ORIGIN=$VERCEL_URL|" deploy/.env.prod
+grep '^WEB_ORIGIN=' deploy/.env.prod
+# `up -d` recreates the app with the new env (`restart` would keep the old value)
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
+sleep 10
+curl -s -D - -o /dev/null -X OPTIONS https://twiggy-anish.duckdns.org/api/profile \
+  -H "Origin: $VERCEL_URL" -H 'Access-Control-Request-Method: GET' | grep -i access-control-allow-origin
+# expect: access-control-allow-origin: <your Vercel URL>
+```
+
+`WEB_ORIGIN` takes a comma-separated list if you also want to allow a custom domain.
+
+### 8.6 Check (laptop)
+
+```bash
+backend/.venv/bin/python scripts/smoke_remote.py --base-url https://twiggy-anish.duckdns.org
+```
+
+Then open the Vercel URL: sign up or log in, ask Genie for food, and check that a preview card appears.
 
 ## Troubleshooting
 
