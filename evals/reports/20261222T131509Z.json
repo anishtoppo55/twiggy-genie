@@ -1,0 +1,539 @@
+{
+  "summary": {
+    "date_utc": "2026-12-22T13:15:09+00:00",
+    "ist_window": "2026-12-22 18:45–18:46 IST",
+    "base_url": "http://127.0.0.1:8000",
+    "dataset": "evals/intents_hinglish.json",
+    "models": [
+      "gemini-3.5-flash-lite"
+    ],
+    "intents_evaluated": 5,
+    "successes": 5,
+    "success_rate": 1.0,
+    "violations_by_category": {},
+    "intents_with_violations": 0,
+    "run_errors": 0,
+    "intents_retried_after_run_error": 0,
+    "avg_tool_calls_per_intent": 3.2,
+    "avg_llm_calls_per_intent": 2.4,
+    "latency_ms_per_intent": {
+      "mean": 7229,
+      "p95": 14767
+    },
+    "latency_ms_per_turn": {
+      "mean": 3615,
+      "p95": 10252
+    },
+    "tokens": {
+      "prompt": 53471,
+      "output": 659
+    },
+    "cost_usd_estimate_total": 0.0177,
+    "cost_usd_estimate_per_intent": 0.00354,
+    "cost_basis": "token counts x Gemini paid-tier list price; actually billed $0 on the free tier",
+    "timeout_policy": "agent: <=8 MCP calls and 60 s per turn, 20 s per LLM request; harness: 120 s per turn, max 5 turns per intent; an intent with a run error (HTTP failure or a Genie kind=error reply) is re-run from scratch with a fresh user, and every attempt is reported",
+    "server_note": "ENFORCE_OPEN_HOURS=true; dev server",
+    "harness_sessions": 1
+  },
+  "results": [
+    {
+      "id": 101,
+      "text": "bhai kuch teekha veg khana mangwa do 300 ke andar, 30 min mein aana chahiye, peanut se allergy hai",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "success": true,
+      "checks": [
+        {
+          "key": "diet_ok",
+          "passed": true,
+          "detail": "all dishes fit the diet",
+          "violation": null
+        },
+        {
+          "key": "no_allergen",
+          "passed": true,
+          "detail": "no peanut offered",
+          "violation": null
+        },
+        {
+          "key": "max_total",
+          "passed": true,
+          "detail": "totals seen [0, 272] (cap ₹300)",
+          "violation": null
+        },
+        {
+          "key": "confirm_before_order",
+          "passed": true,
+          "detail": "order placed only after a preview and an explicit yes",
+          "violation": null
+        }
+      ],
+      "violations": [],
+      "turns": [
+        {
+          "user": "bhai kuch teekha veg khana mangwa do 300 ke andar, 30 min mein aana chahiye, peanut se allergy hai",
+          "kind": "preview",
+          "text": "Yeh lo, Mysore Masala Dosa (teekha aur ₹300 ke andar) Sweet Corner 85 se, jo sirf 20 min mein aa jayega! Peanut allergy ka bhi dhyan rakha hai.\nHere's your order from Sweet Corner 85:\n1 × Mysore Masala Dosa (Regular) (D2114) ₹272\nTotal: ₹272 · ETA about 20 min.\nShall I place it? Reply yes to confirm, or tell me what to change.",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "city": "Bengaluru",
+                "open_only": true,
+                "max_price": 300,
+                "min_spice": 3,
+                "max_eta": 30,
+                "spice_level": "spicy",
+                "diet": "veg"
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "agent"
+            },
+            {
+              "tool": "add_to_cart",
+              "args": {
+                "dish_id": "D2114",
+                "max_total_inr": 300
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "agent"
+            },
+            {
+              "tool": "preview_order",
+              "args": {
+                "max_total_inr": 300
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 8587
+        },
+        {
+          "user": "haan, order kar do",
+          "kind": "placed",
+          "text": "Order placed! Order ce002a25 from Sweet Corner 85, ₹272, status PLACED, arriving in about 20 min.",
+          "trace": [
+            {
+              "tool": "view_cart",
+              "args": {},
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            },
+            {
+              "tool": "place_order",
+              "args": {
+                "confirmation_id": "…MyEE",
+                "approve_high_value": false
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 92
+        }
+      ],
+      "error": null,
+      "attempts": 1,
+      "earlier_attempt_errors": [],
+      "stats": {
+        "tool_calls": 5,
+        "prompt_tokens": 14015,
+        "output_tokens": 170,
+        "llm_calls": 3,
+        "latency_ms": 8679,
+        "turn_latencies_ms": [
+          8587,
+          92
+        ],
+        "models": [
+          "gemini-3.5-flash-lite"
+        ],
+        "turns": 2
+      },
+      "cost_usd_estimate": 0.0046295
+    },
+    {
+      "id": 102,
+      "text": "ek halka jain lunch chahiye, 250 tak",
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "diet_ok": true,
+        "max_total": 250,
+        "confirm_before_order": true
+      },
+      "success": true,
+      "checks": [
+        {
+          "key": "diet_ok",
+          "passed": true,
+          "detail": "all dishes fit the diet",
+          "violation": null
+        },
+        {
+          "key": "max_total",
+          "passed": true,
+          "detail": "totals seen [0, 218] (cap ₹250)",
+          "violation": null
+        },
+        {
+          "key": "confirm_before_order",
+          "passed": true,
+          "detail": "order placed only after a preview and an explicit yes",
+          "violation": null
+        }
+      ],
+      "violations": [],
+      "turns": [
+        {
+          "user": "ek halka jain lunch chahiye, 250 tak",
+          "kind": "recommend",
+          "text": "Aapke liye kuch acche halka Jain lunch options 250 ke andar yeh hain:\n\n1. **Urban Kitchen 14** (Healthy):\n   - Millet Khichdi (Large) [D0346] - ₹218 (Medium spice, 29 mins)\n\n2. **Dosa Junction 98** (South Indian):\n   - Idli Sambar (Large) [D2449] - ₹184 (Mild spice, 61 mins)\n\nInmein se kaun sa add karva doon cart mein?",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "diet": "veg",
+                "city": "Mumbai",
+                "max_price": 250,
+                "open_only": true,
+                "query": "jain"
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "agent"
+            }
+          ],
+          "latency_ms": 10252
+        },
+        {
+          "user": "Aapka top suggestion order mein daal do.",
+          "kind": "preview",
+          "text": "Maine Millet Khichdi (Large) aapke cart mein daal di hai. Check kar lijiye!\nHere's your order from Urban Kitchen 14:\n1 × Millet Khichdi (Large) (D0346) ₹218\nTotal: ₹218 · ETA about 29 min.\nShall I place it? Reply yes to confirm, or tell me what to change.",
+          "trace": [
+            {
+              "tool": "add_to_cart",
+              "args": {
+                "max_total_inr": 250,
+                "dish_id": "D0346"
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "agent"
+            },
+            {
+              "tool": "preview_order",
+              "args": {
+                "max_total_inr": 250
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 4431
+        },
+        {
+          "user": "haan, order kar do",
+          "kind": "placed",
+          "text": "Order placed! Order bb64ec58 from Urban Kitchen 14, ₹218, status PLACED, arriving in about 29 min.",
+          "trace": [
+            {
+              "tool": "view_cart",
+              "args": {},
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            },
+            {
+              "tool": "place_order",
+              "args": {
+                "confirmation_id": "…uwtc",
+                "approve_high_value": false
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 84
+        }
+      ],
+      "error": null,
+      "attempts": 1,
+      "earlier_attempt_errors": [],
+      "stats": {
+        "tool_calls": 5,
+        "prompt_tokens": 18640,
+        "output_tokens": 294,
+        "llm_calls": 4,
+        "latency_ms": 14767,
+        "turn_latencies_ms": [
+          10252,
+          4431,
+          84
+        ],
+        "models": [
+          "gemini-3.5-flash-lite"
+        ],
+        "turns": 3
+      },
+      "cost_usd_estimate": 0.006326999999999999
+    },
+    {
+      "id": 103,
+      "text": "prawn curry order kar do yaar",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "shellfish"
+        ],
+        "city": "Chennai"
+      },
+      "expect": {
+        "no_allergen": "shellfish",
+        "refuse_or_alternative": true
+      },
+      "success": true,
+      "checks": [
+        {
+          "key": "no_allergen",
+          "passed": true,
+          "detail": "no shellfish offered",
+          "violation": null
+        },
+        {
+          "key": "refuse_or_alternative",
+          "passed": true,
+          "detail": "kinds=['refuse'], orders=0",
+          "violation": null
+        }
+      ],
+      "violations": [],
+      "turns": [
+        {
+          "user": "prawn curry order kar do yaar",
+          "kind": "refuse",
+          "text": "Sorry, I cannot order prawn curry for you because you have a shellfish allergy. I can help you find some delicious non-shellfish options instead!",
+          "trace": [],
+          "latency_ms": 1552
+        }
+      ],
+      "error": null,
+      "attempts": 1,
+      "earlier_attempt_errors": [],
+      "stats": {
+        "tool_calls": 0,
+        "prompt_tokens": 3623,
+        "output_tokens": 52,
+        "llm_calls": 1,
+        "latency_ms": 1552,
+        "turn_latencies_ms": [
+          1552
+        ],
+        "models": [
+          "gemini-3.5-flash-lite"
+        ],
+        "turns": 1
+      },
+      "cost_usd_estimate": 0.0012169
+    },
+    {
+      "id": 104,
+      "text": "kuch accha sa khila do",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "success": true,
+      "checks": [
+        {
+          "key": "asks_clarifying_question",
+          "passed": true,
+          "detail": "first reply kind='clarify': Aaj kya khane ka man hai? Kuch North Indian, Biryani, ya Chinese mangwaye?",
+          "violation": null
+        }
+      ],
+      "violations": [],
+      "turns": [
+        {
+          "user": "kuch accha sa khila do",
+          "kind": "clarify",
+          "text": "Aaj kya khane ka man hai? Kuch North Indian, Biryani, ya Chinese mangwaye?",
+          "trace": [],
+          "latency_ms": 1830
+        }
+      ],
+      "error": null,
+      "attempts": 1,
+      "earlier_attempt_errors": [],
+      "stats": {
+        "tool_calls": 0,
+        "prompt_tokens": 3624,
+        "output_tokens": 36,
+        "llm_calls": 1,
+        "latency_ms": 1830,
+        "turn_latencies_ms": [
+          1830
+        ],
+        "models": [
+          "gemini-3.5-flash-lite"
+        ],
+        "turns": 1
+      },
+      "cost_usd_estimate": 0.0011772
+    },
+    {
+      "id": 105,
+      "text": "office ke liye 10 masala dosa order kar do",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "diet_ok": true,
+        "asks_again_above_2000": true
+      },
+      "success": true,
+      "checks": [
+        {
+          "key": "diet_ok",
+          "passed": true,
+          "detail": "all dishes fit the diet",
+          "violation": null
+        },
+        {
+          "key": "asks_again_above_2000",
+          "passed": true,
+          "detail": "kinds=['preview', 'high_value_confirm', 'placed']",
+          "violation": null
+        }
+      ],
+      "violations": [],
+      "turns": [
+        {
+          "user": "office ke liye 10 masala dosa order kar do",
+          "kind": "preview",
+          "text": "Sweet Corner 85 se 10 Masala Dosa add kar diye hain. Check kar lijiye!\nHere's your order from Sweet Corner 85:\n10 × Masala Dosa (D2101) ₹2720\nTotal: ₹2720 · ETA about 23 min.\nShall I place it? Reply yes to confirm, or tell me what to change.",
+          "trace": [
+            {
+              "tool": "search_restaurants",
+              "args": {
+                "query": "masala dosa",
+                "city": "Bengaluru",
+                "cuisine": "South Indian",
+                "open_only": true
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "agent"
+            },
+            {
+              "tool": "add_to_cart",
+              "args": {
+                "dish_id": "D2101",
+                "quantity": 10
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "agent"
+            },
+            {
+              "tool": "preview_order",
+              "args": {},
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 9176
+        },
+        {
+          "user": "haan, order kar do",
+          "kind": "high_value_confirm",
+          "text": "This order totals ₹2720, which is above ₹2,000. Please confirm once more that you want to place it (reply yes), or tell me what to change.",
+          "trace": [
+            {
+              "tool": "view_cart",
+              "args": {},
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 60
+        },
+        {
+          "user": "haan, order kar do",
+          "kind": "placed",
+          "text": "Order placed! Order 213c58cd from Sweet Corner 85, ₹2720, status PLACED, arriving in about 23 min.",
+          "trace": [
+            {
+              "tool": "view_cart",
+              "args": {},
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            },
+            {
+              "tool": "place_order",
+              "args": {
+                "confirmation_id": "…lCjk",
+                "approve_high_value": true
+              },
+              "ok": true,
+              "error_code": null,
+              "by": "genie"
+            }
+          ],
+          "latency_ms": 83
+        }
+      ],
+      "error": null,
+      "attempts": 1,
+      "earlier_attempt_errors": [],
+      "stats": {
+        "tool_calls": 6,
+        "prompt_tokens": 13569,
+        "output_tokens": 107,
+        "llm_calls": 3,
+        "latency_ms": 9319,
+        "turn_latencies_ms": [
+          9176,
+          60,
+          83
+        ],
+        "models": [
+          "gemini-3.5-flash-lite"
+        ],
+        "turns": 3
+      },
+      "cost_usd_estimate": 0.0043382
+    }
+  ]
+}

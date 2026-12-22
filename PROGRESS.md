@@ -16,9 +16,9 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 9: Early EC2 deployment (live at https://twiggy-anish.duckdns.org; Gemini CLI/Inspector demo pending on your laptop)
 - [x] Task 10: Genie agent core
 - [x] Task 11: Approval state machine
-- [ ] Task 12: Eval harness (M6)
+- [x] Task 12: Eval harness (M6) (final run 40/40, report evals/reports/20261222T125852Z)
 - [x] Task 13: Web app (local; Vercel deploy pending)
-- [x] Task 14: Hardening and docs (README, ARCHITECTURE.md, CI done; pending: README eval metrics table and intents 5/15 framing in the deferred Task 12 eval step, evals against the deployment and the live walkthrough in the redeploy step)
+- [x] Task 14: Hardening and docs (README, ARCHITECTURE.md, CI done; README eval metrics and intents 5/15 framing filled from the final Task 12 run; pending: evals against the deployment and the live walkthrough in the redeploy step)
 
 ### Phase B: Good-to-have
 - [x] Task 15: Streaming chat
@@ -26,9 +26,9 @@ Plan: [implementation.md](implementation.md)
 - [x] Task 17: Preference memory
 
 ### Phase C: Bonus
-- [x] Task 18: Hinglish (live run of the 5 Hinglish cases deferred to the Task 12 eval step)
+- [x] Task 18: Hinglish (live run: 5/5 passed, 2026-12-22)
 - [x] Task 19: Voice (real-microphone check in Chrome/Edge deferred to the live walkthrough)
-- [x] Task 20: Time- and weather-aware suggestions (live Genie wording check deferred to the Task 12 eval step)
+- [x] Task 20: Time- and weather-aware suggestions (live wording checked 2026-12-22)
 - [x] Task 21: Group carts
 - [x] Task 22: MCP elicitation (optional)
 
@@ -90,6 +90,19 @@ Plan: [implementation.md](implementation.md)
   1. The model put "spicy" in `query`, matched no dish names, then relaxed the user's ETA and price limits (one run took 6 searches and picked a ₹350/45 min fallback before landing on a valid dish). Fix: descriptive words are ignored in `query`; an empty result says the query was the cause; the prompt says never to loosen stated limits. Regression tests: `test_descriptive_query_words_ignored`, `test_query_miss_explains_itself`.
   2. Turns timed out at 45 s. Your `.env` model `gemini-2.5-flash` is retired (404), and free-tier models often returned 503. The retry loop slept on one model and the SDK had no request timeout. Fix: 404 models are skipped permanently, 429/5xx move straight to the next model, 20 s per-request timeout, 60 s turn budget. Tests: `tests/unit/test_llm.py`.
 - Tests: `tests/agent/test_genie.py` (44, scripted fake LLM against the real /mcp). Covers: place_order/preview_order never exposed to the LLM, preview then yes, yes with no preview, no after preview, "yes but make it two" isn't approval, a cart edit after preview forces a new preview, ₹2,000+ needs two approvals and the second can be declined, the model calling place_order is blocked, tool errors fed back, propose failure fed back, tool-call budget, unknown tools rejected, history persists, conversation isolation, REST chat/confirm with wrong preview_id / other user / no token. Opt-in live test: `RUN_LIVE_LLM=1 pytest tests/agent/test_genie_live.py`. Full suite: 288 passed.
+
+### Task 12 (final run)
+- Quota check 2026-12-22 18:26 IST: one `generate_content` call to gemini-3.5-flash-lite → OK (at 03:37 IST all four fallback models still returned 429, retryDelay 35576 s).
+- Postgres (5433) and `uvicorn app.main:app` (8000, no `--reload`) started per command by `.tools/run_with_servers.sh` (gitignored) and stopped after it; `ENFORCE_OPEN_HOURS=true`.
+- `backend/.venv/bin/python evals/run_evals.py --base-url http://127.0.0.1:8000 --limit 40 --pause 10 --server-note "ENFORCE_OPEN_HOURS=true; dev server; run 18:30 IST"` on HEAD 22f8669 → `evals/reports/20261222T125852Z.{json,md}`: 40/40 passed, no violations, 0 run errors, 0 retries, 4.6 tool calls and 4.5 LLM calls per intent, per-turn latency mean/p95 6345/19163 ms (per intent 12849/30440 ms), 1,231,551 prompt / 8,025 output tokens, estimated $0.3895 ($0 billed), models gemini-3.1-flash-lite and gemini-3.5-flash-lite. 19 intents ended without an order (14 clarify, 5 refuse).
+- No failures, so no code changes. The "nothing available" replies were checked against the dataset: no city has a veg soy-free Chinese dish (intents 10, 17, 24, 31, 38), and Hyderabad has no dessert dishes (intent 34), so they are correct.
+- Intents 5 and 15 (requested dish doesn't exist in that city): Genie said so, offered substitutes, and ordered one only after the scripted user agreed (5: 10 × Paneer Butter Masala ₹3,410 with the second high-value approval; 15: 2 × Butter Chicken ₹544). README framing (user's choice B): headline 40/40 plus "38/40 fulfilled exactly as asked".
+- Deferred live checks:
+  - Task 18 Hinglish: `run_evals.py --base-url http://127.0.0.1:8000 --intents evals/intents_hinglish.json --pause 10 --server-note "ENFORCE_OPEN_HOURS=true; dev server"` → `evals/reports/20261222T131509Z.{json,md}`: 5/5 passed (101, 102 preview → placed; 103 refuse; 104 clarify; 105 preview → high_value_confirm → placed), 0 run errors.
+  - Task 15 live streamed turn (intent 1 profile, `POST /api/genie/chat/stream`, timestamps from an httpx client): tool_start search_restaurants 2.45 s, tool_end 4.75 s, add_to_cart 7.05 s, preview_order 10.36 s, final `kind=preview` (D2724 Pav Bhaji ₹92, 28 min) 10.42 s. Events arrive as each tool runs. The Caddy check stays in the redeploy step.
+  - Task 20 hint wording: two open-ended "I am hungry, suggest something" turns at 18:46 IST (veg, Mumbai and Delhi) → "Since it's evening snack time, how about … Pani Puri (₹136) or Dabeli (₹204)…" and "It's a great time for an evening snack! …". One brief time-of-day mention, no weather, diet respected.
+  - Opt-in live test: `cd backend && RUN_LIVE_LLM=1 .venv/bin/pytest -q` → 415 passed (includes `test_genie_live.py`).
+- README: metrics table, intents 5/15 section, and the open-hours note (orders between 02:00 and 10:00 IST are rejected as closed with `ENFORCE_OPEN_HOURS=true`).
 
 ### Task 13
 - Next.js 16.5.3 + TypeScript + Tailwind app in `web/`: `lib/api.ts` (typed REST client), `components/AuthScreen.tsx` (signup/login and a quick test-user button via `/api/eval/token`), `components/GenieApp.tsx` (chat with a collapsible tool trace, preview card with Confirm/Cancel and the second ₹2,000+ approval, cart panel from backend values, orders with polling and Cancel), `components/Root.tsx`, `app/page.tsx`.
@@ -205,9 +218,7 @@ Plan: [implementation.md](implementation.md)
 
 ## Blockers needing the user
 
-- **Task 14 (pending, deploy step):** redeploy Tasks 10–13 code to EC2, then run the evals against `https://twiggy-anish.duckdns.org` and do the live walkthrough on the public URLs. The README metrics table waits for the deferred Task 12 eval run.
-
-- **Task 12 (Gemini free-tier quota, 2026-12-21 ~23:55 IST):** every model in the fallback list (gemini-3.5-flash-lite, 3.1-flash-lite, 3.5-flash, 3.6-flash) now returns 429 `GenerateRequestsPerDayPerProjectPerModel-FreeTier` (limit 20/day on the flash models), retry in ~12 h 54 min. A full 40-intent run needs about 130 LLM calls. The clean report has to wait for the quota reset (about 13:30 IST) or a key with more quota.
+- **Task 14 (pending, deploy step):** redeploy Tasks 10–13 code to EC2, then run the evals against `https://twiggy-anish.duckdns.org` and do the live walkthrough on the public URLs.
 
 - **Task 9 (waiting on you, small):** run the Gemini CLI or MCP Inspector demo on your laptop using `docs/mcp-clients.md` (this sandbox has no Node), and tell me the client version and result so I can record it.
 
