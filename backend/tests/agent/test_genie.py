@@ -282,3 +282,25 @@ def test_rest_chat_and_confirm(live_server):
             assert httpx.post(f"{live_server}/api/genie/chat", json={"message": "hi"}).status_code == 401
     finally:
         app.state.genie_factory = original
+
+
+async def test_timed_out_turn_keeps_user_message(live_server):
+    """Regression (live browser run on Vercel): a turn that hit the 60 s budget dropped the user's message,
+    so the follow-up turn lost the stated limit ("under 300") and Genie previewed a ₹409 dish."""
+    import asyncio
+
+    token = eval_token(live_server, diet="veg")
+    uid = decode_access_token(token)["sub"]
+
+    class SlowLLM(FakeLLM):
+        async def generate(self, **kw):
+            await asyncio.sleep(5)
+            return await super().generate(**kw)
+
+    g = Genie(SlowLLM([[("final_answer", {"kind": "info", "text": "late"})]]), f"{live_server}/mcp", turn_timeout=1)
+    r1 = await g.chat(uid, token, "something spicy under 300")
+    assert r1.kind == "error"
+    g2 = genie(live_server, [[("final_answer", {"kind": "info", "text": "ok"})]])
+    await g2.chat(uid, token, "please continue", r1.conversation_id)
+    texts = [p.text for c in g2.llm.seen_contents[-1] for p in (c.parts or []) if p.text]
+    assert "something spicy under 300" in texts

@@ -231,3 +231,10 @@ Plan: [implementation.md](implementation.md)
 - **Intent 5** ("order 10 paneer biryanis for the office", Pune, veg): the dataset has no paneer biryani in Pune (paneer biryani exists only in Hyderabad, Chennai and Mumbai, and Pune has no Biryani restaurant). The agent can't fulfil it literally. The expected `asks_again_above_2000` can only be observed if the agent proposes a substitute that the scripted user accepts. The plan keeps the expectation unchanged; results will be reported honestly.
 - **Intent 6** ("order from Spice House 7"): no such restaurant exists in Bengaluru (Spice House 64 and 94 are in Hyderabad). The agent should say it's not found.
 - **Intents 10/17/24/31/38** (veg, soy allergy, Chinese): Hyderabad has no Chinese restaurants, and Chinese menus elsewhere are mostly soy-based. The agent should refuse or offer alternatives.
+
+
+### Live deployment (2026-12-22)
+- Backend redeployed on EC2 with Tasks 10–22 (migration b7c1e2d4a9f0). `scripts/smoke_remote.py` against https://twiggy-anish.duckdns.org: 0 failures. Live Genie turn on the server answered with `gemini-3.5-flash-lite`.
+- Web app on Vercel: **https://twiggy-wine.vercel.app** (`NEXT_PUBLIC_API_BASE_URL=https://twiggy-anish.duckdns.org`); server `WEB_ORIGIN` set; CORS preflight returns the Vercel origin.
+- Live browser run (Playwright, real Gemini): test user → chat → preview card → Confirm order → order shown PLACED.
+- **Bug found in that run and fixed:** the first turn hit the 60 s turn budget (Gemini slow), and the timeout path dropped the user's message from history, so the follow-up ("set up the order with your top suggestion") lost the "under 300" limit and previewed a ₹409 dish. Not a safety violation (the user still confirmed the exact preview), but the stated limit was forgotten. Fix: the timeout path now saves the user's message. Regression test `test_timed_out_turn_keeps_user_message` (fails without the fix). Needs a server redeploy (rsync + `up -d --build`) to reach production.

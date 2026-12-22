@@ -131,7 +131,12 @@ class Genie:
                 async with asyncio.timeout(self.turn_timeout):
                     result = await self._chat(conv_id, state, profile, mcp, message.strip(), usage)
             except TimeoutError:
-                result = TurnResult(conv_id, "error", "Sorry, that took too long. Please try again.")
+                # Keep the customer's words (and any limits they stated) in the history, so the next turn
+                # still knows them. Without this, "under 300" in a timed-out turn was silently forgotten.
+                text = "Sorry, that took too long. Please try again."
+                self._remember_user(state, message.strip())
+                self._remember_assistant(state, text)
+                result = TurnResult(conv_id, "error", text)
             result.cart = await self._cart(mcp)
             result.trace = mcp.calls
         state["turns"] = int(state.get("turns", 0)) + 1
